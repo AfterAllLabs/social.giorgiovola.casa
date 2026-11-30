@@ -6,6 +6,7 @@
 	import MessageCircle from '@lucide/svelte/icons/message-circle';
 	import Forward from '@lucide/svelte/icons/forward';
 	import LinkIcon from '@lucide/svelte/icons/link';
+	import ImageIcon from '@lucide/svelte/icons/image';
 	import Share from '@lucide/svelte/icons/share';
 	import Trash from '@lucide/svelte/icons/trash';
 	import Flag from '@lucide/svelte/icons/flag';
@@ -47,6 +48,7 @@
 	import { profileHover } from '#lib/profileCard.svelte.js';
 	import { modal } from '#lib/modal.js';
 	import { openShare, postUrl } from '#lib/share.svelte.js';
+	import { openShareImage } from '#lib/shareImage.svelte.js';
 	import { openReport } from '#lib/report.svelte.js';
 	import { visibleBottom } from '#lib/keyboard.svelte.js';
 
@@ -568,7 +570,7 @@
 	function toggleShareMenu() {
 		if (!shareOpen && shareMenu) {
 			// about the menu's height, plus room for mobile browser bars
-			shareUp = shareMenu.getBoundingClientRect().bottom + 180 > visibleBottom();
+			shareUp = shareMenu.getBoundingClientRect().bottom + 220 > visibleBottom();
 			canNativeShare = typeof navigator.share === 'function';
 		}
 		shareOpen = !shareOpen;
@@ -583,6 +585,11 @@
 		// the picker gives focus back to whatever had it, the menu item is about to go
 		closeShareMenu();
 		openShare({ id: post.id, username: post.user.username, notify: showToast });
+	}
+
+	function shareAsImage() {
+		closeShareMenu();
+		openShareImage({ id: post.id, username: post.user.username, notify: showToast });
 	}
 
 	async function copyLink() {
@@ -1173,6 +1180,14 @@
 										e.stopPropagation();
 										copyLink();
 									}}><LinkIcon size={18} />Copy link</button
+								>
+								<button
+									role="menuitem"
+									class={shareItemClass}
+									onclick={(e) => {
+										e.stopPropagation();
+										shareAsImage();
+									}}><ImageIcon size={18} />Share as image</button
 								>
 								{#if canNativeShare}
 									<button

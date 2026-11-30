@@ -391,12 +391,17 @@ type Media = {
 
 type Layout = { height: number; blocks: Block[]; draw: (top: number, heights: number[]) => void };
 
+type LayoutOptions = {
+	maxTextLines?: number;
+	showShareIcon?: boolean;
+};
+
 function layout(
 	ctx: CanvasRenderingContext2D,
 	post: Post,
 	media: Media,
 	s: number,
-	maxTextLines = Infinity
+	{ maxTextLines = Infinity, showShareIcon = true }: LayoutOptions = {}
 ): Layout {
 	const em = 16 * s;
 	const lh = 24 * s;
@@ -588,7 +593,7 @@ function layout(
 			count(post.regiorgs + post.quotes);
 			icon('like', 20);
 			count(post.likes);
-			icon('share', 21);
+			if (showShareIcon) icon('share', 21);
 		}
 	};
 }
@@ -1018,31 +1023,33 @@ async function loadMedia(post: Post): Promise<Media> {
 }
 
 /** A blank card: the page background and the empty content panel. */
-function blankCard() {
-	const canvas = createCanvas(CARD_WIDTH, CARD_HEIGHT);
+function blankCard(height = CARD_HEIGHT, panelHeight = PANEL.h) {
+	const canvas = createCanvas(CARD_WIDTH, height);
 	const ctx = canvas.getContext('2d');
 	ctx.fillStyle = BACKGROUND;
-	ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
+	ctx.fillRect(0, 0, CARD_WIDTH, height);
 	ctx.fillStyle = '#000';
 	ctx.beginPath();
-	ctx.roundRect(PANEL.x, PANEL.y, PANEL.w, PANEL.h, PANEL.radius);
+	ctx.roundRect(PANEL.x, PANEL.y, PANEL.w, panelHeight, PANEL.radius);
 	ctx.fill();
 	return { canvas, ctx };
 }
 
 /** Draws `draw` clipped to the panel (its rounded corners included). */
-function inPanel(ctx: CanvasRenderingContext2D, draw: () => void) {
+function inPanel(ctx: CanvasRenderingContext2D, draw: () => void, panelHeight = PANEL.h) {
 	ctx.save();
 	ctx.beginPath();
-	ctx.roundRect(PANEL.x, PANEL.y, PANEL.w, PANEL.h, PANEL.radius);
+	ctx.roundRect(PANEL.x, PANEL.y, PANEL.w, panelHeight, PANEL.radius);
 	ctx.clip();
 	draw();
 	ctx.restore();
 }
 
+const instanceHost = () => (PUBLIC_URL ? new URL(PUBLIC_URL).host : 'social.giorgiovola.casa');
+
 /** Adds the logo and the instance's host under the panel, and encodes the card. */
 async function finishCard(canvas: Canvas, ctx: CanvasRenderingContext2D) {
-	const host = PUBLIC_URL ? new URL(PUBLIC_URL).host : 'social.giorgiovola.casa';
+	const host = instanceHost();
 	const mark = await logo();
 	let x = PANEL.x + 4;
 	if (mark) {
@@ -1066,7 +1073,7 @@ export async function renderPostCard(post: Post): Promise<Uint8Array<ArrayBuffer
 		if (heights) chosen = { l, heights };
 	}
 	for (let lines = 12; lines >= 1 && !chosen; lines--) {
-		const l = layout(ctx, post, media, MIN_SCALE, lines);
+		const l = layout(ctx, post, media, MIN_SCALE, { maxTextLines: lines });
 		const heights = heightsFor(l, AREA.h);
 		if (heights || lines === 1) chosen = { l, heights: heights ?? l.blocks.map((b) => b.height) };
 	}
@@ -1074,6 +1081,88 @@ export async function renderPostCard(post: Post): Promise<Uint8Array<ArrayBuffer
 	const used = l.height - l.blocks.reduce((sum, b, i) => sum + b.height - heights[i], 0);
 	inPanel(ctx, () => l.draw(AREA.y + Math.max(0, (AREA.h - used) / 2), heights));
 	return finishCard(canvas, ctx);
+}
+
+const SHARE_SCALE = 2.0;
+const SHARE_MIN_PANEL_H = 340;
+const SHARE_MAX_HEIGHT = 2000;
+const SHARE_FOOTER_H = 112;
+
+/**
+ * Renders a shareable post image with the SGC logo and branding. Unlike `renderPostCard` (which
+ * fits the fixed 1200×630 Open Graph frame), height adapts to the post so text and media fit
+ * without truncation up to `SHARE_MAX_HEIGHT`.
+ */
+export async function renderSharePostCard(post: Post): Promise<Uint8Array<ArrayBuffer>> {
+	const media = await loadMedia(post);
+	const measure = createCanvas(1, 1).getContext('2d');
+	const maxPanelH = SHARE_MAX_HEIGHT - PANEL.y - SHARE_FOOTER_H;
+	const maxAreaH = maxPanelH - PANEL.pad * 2;
+
+	let chosen: { s: number; lines: number; l: Layout; heights: number[] } | null = null;
+	for (let s = SHARE_SCALE; s >= MIN_SCALE - 0.001 && !chosen; s -= 0.1) {
+		const l = layout(measure, post, media, s, { showShareIcon: false });
+		const heights = heightsFor(l, maxAreaH);
+		if (heights) chosen = { s, lines: Infinity, l, heights };
+	}
+	for (let lines = 30; lines >= 1 && !chosen; lines--) {
+		const l = layout(measure, post, media, MIN_SCALE, {
+			maxTextLines: lines,
+			showShareIcon: false
+		});
+		const heights = heightsFor(l, maxAreaH);
+		if (heights || lines === 1)
+			chosen = { s: MIN_SCALE, lines, l, heights: heights ?? l.blocks.map((b) => b.height) };
+	}
+
+	const pick = chosen!;
+	const used =
+		pick.l.height - pick.l.blocks.reduce((sum, b, i) => sum + b.height - pick.heights[i], 0);
+	const panelH = Math.min(maxPanelH, Math.max(SHARE_MIN_PANEL_H, Math.ceil(used + PANEL.pad * 2)));
+	const cardH = PANEL.y + panelH + SHARE_FOOTER_H;
+
+	const { canvas, ctx } = blankCard(cardH, panelH);
+	strokeBox(ctx, { x: PANEL.x, y: PANEL.y, w: PANEL.w, h: panelH }, PANEL.radius, 2);
+
+	const l = layout(ctx, post, media, pick.s, {
+		maxTextLines: pick.lines,
+		showShareIcon: false
+	});
+	const heights = heightsFor(l, maxAreaH) ?? l.blocks.map((b) => b.height);
+	inPanel(
+		ctx,
+		() => l.draw(PANEL.y + PANEL.pad + Math.max(0, (panelH - PANEL.pad * 2 - used) / 2), heights),
+		panelH
+	);
+
+	// SGC logo, brand lockup and post permalink under the panel
+	const footerY = PANEL.y + panelH + SHARE_FOOTER_H / 2 - 2;
+	const host = instanceHost();
+	const mark = await logo();
+	let x = PANEL.x + 6;
+	if (mark) {
+		drawImage(ctx, mark, { x, y: footerY - 26, w: 52, h: 52 }, 8, 'contain');
+		x += 52 + 16;
+	}
+	const brandF = font(800, 22);
+	const hostF = font(600, 17);
+	const pathF = font(500, 19);
+	const postPath = fit(ctx, `/@${post.user.username}/${post.id}`, 420, pathF);
+	ctx.font = pathF;
+	const pathW = ctx.measureText(postPath).width;
+	const brandRoom = PANEL.x + PANEL.w - 6 - pathW - 24 - x;
+	text(
+		ctx,
+		fit(ctx, 'Social Giorgiovola Casa', brandRoom, brandF),
+		x,
+		footerY - 11,
+		brandF,
+		FOREGROUND
+	);
+	text(ctx, fit(ctx, host, brandRoom, hostF), x, footerY + 14, hostF, ACCENT);
+	text(ctx, postPath, PANEL.x + PANEL.w - 6, footerY, pathF, MUTED, 'right');
+
+	return new Uint8Array(canvas.toBuffer('image/png'));
 }
 
 export type CardProfile = Pick<

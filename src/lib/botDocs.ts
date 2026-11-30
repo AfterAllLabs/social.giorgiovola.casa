@@ -797,6 +797,12 @@ export const v1Groups: V1Group[] = [
 			},
 			{
 				method: 'GET',
+				path: '/api/v1/posts/:id/image',
+				auth: 'public',
+				summary: 'shareable PNG card of the post with the SGC logo and branding (`image/png`)'
+			},
+			{
+				method: 'GET',
 				path: '/api/v1/posts/:id/replies',
 				auth: 'public',
 				summary: 'replies, ratioing ones first'
