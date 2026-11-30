@@ -130,19 +130,35 @@
 			{#each bots as bot (bot.id)}
 				<li class="flex flex-col gap-2.5 rounded-md border border-line p-2">
 					<div class="flex items-center gap-2.5">
-						<Avatar size={45} user={bot} />
-						<div class="flex min-w-0 flex-1 flex-col">
-							<a class="truncate font-bold text-inherit" href="/@{bot.username}">
-								{bot.name} <span class="opacity-80">@{bot.username}</span>
-							</a>
-							<span class="text-[0.8em] text-muted">
-								Created <LocalTime date={bot.created_at} options={DAY} /> ·
-								{#if bot.last_used_at}last used <LocalTime
-										date={bot.last_used_at}
-										options={DAY}
-									/>{:else}never used{/if}
-							</span>
-						</div>
+						{#if editingBot === bot.id}
+							<!-- editing: the picture itself is the picker -->
+							<AvatarInput
+								id="bot-avatar-{bot.id}"
+								size={45}
+								user={bot}
+								disabled={busy}
+								bind:file={botAvatar}
+								bind:remove={removeBotAvatar}
+							>
+								<a class="truncate font-bold text-inherit" href="/@{bot.username}">
+									{bot.name} <span class="opacity-80">@{bot.username}</span>
+								</a>
+							</AvatarInput>
+						{:else}
+							<Avatar size={45} user={bot} />
+							<div class="flex min-w-0 flex-1 flex-col">
+								<a class="truncate font-bold text-inherit" href="/@{bot.username}">
+									{bot.name} <span class="opacity-80">@{bot.username}</span>
+								</a>
+								<span class="text-[0.8em] text-muted">
+									Created <LocalTime date={bot.created_at} options={DAY} /> ·
+									{#if bot.last_used_at}last used <LocalTime
+											date={bot.last_used_at}
+											options={DAY}
+										/>{:else}never used{/if}
+								</span>
+							</div>
+						{/if}
 						<div class="flex flex-wrap items-center justify-end gap-1.5">
 							<Button
 								onclick={() => (editingBot = editingBot === bot.id ? null : bot.id)}
@@ -164,14 +180,6 @@
 							method="POST"
 							onsubmit={(e) => saveBot(e, bot.username)}
 						>
-							<AvatarInput
-								id="bot-avatar-{bot.id}"
-								label="Picture"
-								user={bot}
-								disabled={busy}
-								bind:file={botAvatar}
-								bind:remove={removeBotAvatar}
-							/>
 							<div class="flex flex-col">
 								<label class="text-[0.8em] opacity-80" for="bot-name-{bot.id}">Name</label>
 								<input

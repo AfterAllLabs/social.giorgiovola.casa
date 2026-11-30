@@ -1,5 +1,4 @@
 <script lang="ts">
-	import Avatar from '#lib/components/Avatar.svelte';
 	import AvatarInput from '#lib/components/AvatarInput.svelte';
 	import Button from '#lib/components/Button.svelte';
 	import type { PageProps } from './$types';
@@ -66,13 +65,18 @@
 
 <section class={sectionClass}>
 	<div class="flex items-center gap-2.5">
-		<Avatar size={60} user={profile} />
-		<div class="flex min-w-0 flex-1 flex-col">
+		<AvatarInput
+			id="avatar"
+			user={profile}
+			disabled={busy}
+			bind:file={avatar}
+			bind:remove={removeAvatar}
+		>
 			<h2 class="truncate">{profile.name}</h2>
 			<a class="truncate text-[0.9em] text-inherit opacity-80" href="/@{profile.username}"
 				>@{profile.username}</a
 			>
-		</div>
+		</AvatarInput>
 		<Button size="sm" href="/@{profile.username}">View profile</Button>
 	</div>
 	<p class={hintClass}>
@@ -92,13 +96,6 @@
 	<!-- keyed by the profile, so switching profile or saving refills the fields -->
 	{#key profile}
 		<form class="flex flex-col gap-3" onsubmit={save}>
-			<AvatarInput
-				id="avatar"
-				user={profile}
-				disabled={busy}
-				bind:file={avatar}
-				bind:remove={removeAvatar}
-			/>
 			<div class={fieldClass}>
 				<label class={labelClass} for="name">Name</label>
 				<input
