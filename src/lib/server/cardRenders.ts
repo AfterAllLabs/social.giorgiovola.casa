@@ -54,12 +54,13 @@ export async function cardFor(
 }
 
 /** The response for a card, or for being turned away. */
-export function cardResponse(result: CardResult) {
+export function cardResponse(result: CardResult, filename?: string) {
 	if (result instanceof Uint8Array)
 		return new Response(result, {
 			headers: {
 				'Content-Type': 'image/png',
 				'Content-Length': result.length.toString(),
+				...(filename ? { 'Content-Disposition': `inline; filename="${filename}"` } : {}),
 				// not immutable: a deleted post's card shouldn't stay cached for a week
 				'Cache-Control': 'public, max-age=3600'
 			}

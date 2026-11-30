@@ -18,6 +18,7 @@
 	import AvatarCropper from '#lib/components/AvatarCropper.svelte';
 	import ProfileCard from '#lib/components/ProfileCard.svelte';
 	import ShareDialog from '#lib/components/ShareDialog.svelte';
+	import ShareImageDialog from '#lib/components/ShareImageDialog.svelte';
 	import ReportDialog from '#lib/components/ReportDialog.svelte';
 	import ComposeSheet from '#lib/components/ComposeSheet.svelte';
 	import ConnectionStatus from '#lib/components/ConnectionStatus.svelte';
@@ -228,6 +229,7 @@
 	<ImageViewer />
 	<ProfileCard />
 	<ShareDialog />
+	<ShareImageDialog />
 	<ReportDialog />
 	<ComposeSheet />
 	<ConnectionStatus />

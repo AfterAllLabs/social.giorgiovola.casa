@@ -639,6 +639,11 @@ POST /posts                                                    signed in, not mu
   410 when an upload expired: upload it again. 409 when the voice note is already sent or
   its chunked upload isn't complete; 400 when it failed to process. 30 posts a minute.
 GET /posts/:id                                                 public
+GET /posts/:id/image                                           public
+  A shareable PNG card of the post with the SGC logo and branding (Content-Type image/png,
+  1200px wide, height fitted to the post, Cache-Control public/private max-age=3600). Rate
+  limited on cache misses (30 a minute per IP, 429; 503 when the render queue is full). 404
+  when the post doesn't exist.
 PATCH /posts/:id   { "content" }                                author, not muted
   Edits the text (images and poll stay), with the same line break rules as POST /posts.
   Sets "edited_at", re-reads hashtags, and notifies profiles it newly @mentions (see
