@@ -5,6 +5,7 @@ import {
 	Ellipsis,
 	Flag,
 	Heart,
+	Image as ImageIcon,
 	Link as LinkIcon,
 	MessageCircle,
 	Pencil,
@@ -146,6 +147,11 @@ export const PostCard = memo(function PostCard({ post, detail, hideReplyTo }: Pr
 					await Clipboard.setStringAsync(postUrl(post));
 					toast('Link copied');
 				}
+			},
+			{
+				label: 'Share as image',
+				icon: <ImageIcon size={18} color={colors.foreground} />,
+				onPress: () => router.push(`/share-image?post=${post.id}&username=${post.user.username}`)
 			},
 			{
 				label: 'Share…',
