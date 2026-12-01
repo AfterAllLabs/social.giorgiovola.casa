@@ -30,8 +30,8 @@
 	// side effect import: starts listening for the browser's install prompt for the /install page
 	import '#lib/install.svelte.js';
 	import { PUBLIC_URL } from '$app/env/public';
-	import type { VoiceNote } from '#lib/types.js';
-	import { audioPreview } from '#lib/mediaPreview.js';
+	import type { Song, VoiceNote } from '#lib/types.js';
+	import { audioPreview, songLabel } from '#lib/mediaPreview.js';
 	import { connectRealtime, disconnectRealtime, onRealtime, onResume } from '#lib/realtime.js';
 	import { invalidateAll } from '$app/navigation';
 	import { syncPush } from '#lib/push.js';
@@ -70,9 +70,20 @@
 	// a post or a profile drawn as on the site (#lib/server/socialCard.ts)
 	const socialCard = () => `${PUBLIC_URL || page.url.origin}${page.url.pathname}/image.png`;
 	// image-only posts have no text to quote, voice notes without a caption say so
-	const postText = (post: { content: string; images?: string[]; audio?: VoiceNote | null }) =>
+	const postText = (post: {
+		content: string;
+		images?: string[];
+		audio?: VoiceNote | null;
+		song?: Song | null;
+	}) =>
 		post.content ||
-		(post.audio ? audioPreview(post.audio.duration_ms) : post.images?.length ? '[image]' : '');
+		(post.audio
+			? audioPreview(post.audio.duration_ms)
+			: post.song
+			? songLabel(post.song)
+			: post.images?.length
+			? '[image]'
+			: '');
 
 	// adapter-node no longer rewrites the request URL to the public origin (SvelteKit 3 dropped
 	// ORIGIN), so build absolute share URLs from PUBLIC_URL like the canonical link does

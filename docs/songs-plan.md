@@ -292,5 +292,5 @@ What the live APIs and Deezer's terms showed while building the server, and what
   in length. Entries carry `plainLyrics`, `syncedLyrics` (LRC) and `instrumental`.
 - **Preview endpoint is public** (no token): an `<audio src>` can't send one, and the instance
   gate (`MEMBERS_ONLY`) still applies. Rate limited per profile or address.
-- **`songs` feature in `X-Client-Features`**: the web UI's cookie sessions don't get it for free
-  like `voice-notes` until PR 3 shows song cards, so until then the web UI shows the text line.
+- **`songs` feature in `X-Client-Features`**: the web UI's cookie sessions get it for free like
+  `voice-notes` since PR 3 (the web shows song cards), and its own API calls send it too.

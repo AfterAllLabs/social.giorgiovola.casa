@@ -7,6 +7,7 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ClipboardPaste from '@lucide/svelte/icons/clipboard-paste';
 	import Mic from '@lucide/svelte/icons/mic';
+	import Music from '@lucide/svelte/icons/music';
 	import { canReadClipboard, clipboardImages, pastedFiles } from '#lib/clipboard.js';
 	import { ACT_AS_HEADER, api, errorOf } from '#lib/api.js';
 	import { actingAs, myProfiles } from '#lib/actingAs.svelte.js';
@@ -16,9 +17,14 @@
 	import CharRing from './CharRing.svelte';
 	import type { AttachItem } from '#lib/attachMenu.js';
 	import { onMount, untrack } from 'svelte';
-	import type { Gif, Post, QuotedPost } from '#lib/types.js';
+	import type { Gif, Post, QuotedPost, Song } from '#lib/types.js';
 	import { shareGif } from '#lib/klipy.js';
+	import { deezerLinkOf, songBody, withLyrics } from '#lib/songs.js';
 	import GifPicker from './GifPicker.svelte';
+	import SongPicker from './SongPicker.svelte';
+	import SongCard from './SongCard.svelte';
+	import SongLinkOffer from './SongLinkOffer.svelte';
+	import LyricsPicker from './LyricsPicker.svelte';
 	import MentionInput from './MentionInput.svelte';
 	import QuoteCard from './QuoteCard.svelte';
 	import Button from './Button.svelte';
@@ -86,6 +92,8 @@
 	const placeholder = $derived(placeholderProp ?? page.data.motd ?? '');
 	// KLIPY's settings, null when GIFs are off on this instance
 	const gifConfig = $derived(page.data.gifs ?? null);
+	// songs and lyrics, null when songs are off on this instance
+	const musicConfig = $derived(page.data.music ?? null);
 
 	/** the server's limit for a post's text (validation.ts) */
 	const MAX_CONTENT = 2000;
@@ -113,12 +121,19 @@
 	/** the search that found `gif`, for KLIPY's share count */
 	let gifQuery = '';
 	let pickingGif = $state(false);
+	// a song takes the place of every other attachment: a post has one of them
+	let song: (Song & { has_preview?: boolean }) | null = $state(null);
+	let pickingSong = $state(false);
+	let editingLyrics = $state(false);
+	/** a Deezer track link that was just pasted into the field, offered as a song */
+	let songLink: string | null = $state(null);
 	let error: string | null = $state(null);
 	type Draft = {
 		key: number;
 		content: string;
 		attachments: Attachment[];
 		gif: Gif | null;
+		song: Song | null;
 		gifQuery: string;
 		pollOptions: string[] | null;
 		pollMinutes: number;
@@ -156,7 +171,7 @@
 		replyTo != null ? `reply:${replyTo}` : quoteOf ? `quote:${quoteOf.id}` : 'post';
 
 	const isEmpty = () =>
-		!content.trim() && attachments.length === 0 && !gif && !pollOptions && !voiceAttached;
+		!content.trim() && attachments.length === 0 && !gif && !song && !pollOptions && !voiceAttached;
 
 	// what's written is saved as it's typed, so leaving the composer (a tap on the bottom bar right
 	// under the reply bar, closing the full screen composer) doesn't lose it
@@ -207,15 +222,25 @@
 	// ---- what can be attached now. a tool that can't be combined with what's attached is hidden
 	// (a voice note takes a caption, nothing else; a GIF takes the place of images; the voice note
 	// is posted by the profile in use), and comes back when the attachment is removed
-	const canImages = $derived(!gif && !voiceAttached && attachments.length < MAX_IMAGES);
-	const canGif = $derived(!!gifConfig && attachments.length === 0 && !voiceAttached);
-	const canPoll = $derived(!pollOptions && !voiceAttached);
+	const canImages = $derived(!gif && !song && !voiceAttached && attachments.length < MAX_IMAGES);
+	const canGif = $derived(!!gifConfig && attachments.length === 0 && !song && !voiceAttached);
+	const canPoll = $derived(!pollOptions && !song && !voiceAttached);
+	const canSong = $derived(
+		!!musicConfig && !song && attachments.length === 0 && !gif && !pollOptions && !voiceAttached
+	);
 	const canPasteImage = $derived(canPaste && !finePointer && canImages);
 	const canVoice = $derived(
-		voiceOn && !voiceAttached && !asHeader && attachments.length === 0 && !gif && !pollOptions
+		voiceOn &&
+			!voiceAttached &&
+			!asHeader &&
+			attachments.length === 0 &&
+			!gif &&
+			!song &&
+			!pollOptions
 	);
 	// for what bypasses the toolbar (a paste, a drop)
 	const voiceOnly = 'A post with a voice note can only have a caption.';
+	const songOnly = 'A post with a song can only have text.';
 	const me = $derived(
 		poster
 			? { username: poster.username, name: poster.name, avatar: poster.avatar }
@@ -227,6 +252,7 @@
 	function startVoice() {
 		if (!canVoice || session.shown) return;
 		pickingGif = false;
+		pickingSong = false;
 		void session.startLocked();
 	}
 
@@ -253,6 +279,7 @@
 			!!pollOptions ||
 			session.shown ||
 			!!gif ||
+			!!song ||
 			!!asHeader
 	);
 	/** false until the saved draft was looked at: saving before would overwrite it */
@@ -267,6 +294,7 @@
 		pollMinutes,
 		files: attachments.map((a) => a.file),
 		gif: gif && { ...gif },
+		song: song && $state.snapshot(song),
 		voice: session.note?.draftKey ?? null
 	});
 
@@ -298,6 +326,7 @@
 			pollOptions = draft.pollOptions;
 			pollMinutes = draft.pollMinutes;
 			gif = draft.gif ?? null;
+			song = musicConfig ? draft.song ?? null : null;
 			// uploaded again: uploads are temporary, and may belong to another profile
 			addFiles(draft.files);
 		}
@@ -306,7 +335,7 @@
 			await session.restoreDrafts(prefix, {
 				gone: () => destroyed || currentKey !== key,
 				prefer: draft?.voice,
-				accept: () => attachments.length === 0 && !gif && !pollOptions,
+				accept: () => attachments.length === 0 && !gif && !song && !pollOptions,
 				message: 'Your voice note was kept: post it or delete it.'
 			});
 	}
@@ -318,6 +347,7 @@
 			pollMinutes,
 			attachments.length,
 			gif,
+			song,
 			pollOptions && [...pollOptions],
 			session.note,
 			voiceAttached
@@ -336,7 +366,11 @@
 			content = '';
 			pollOptions = null;
 			gif = null;
+			song = null;
 			pickingGif = false;
+			pickingSong = false;
+			editingLyrics = false;
+			songLink = null;
 			clearAttachments();
 			// a voice note stays a draft of the post it was recorded for
 			restore(key, session.putAway());
@@ -382,6 +416,10 @@
 				showError('A post can have a GIF or images, not both.');
 				break;
 			}
+			if (song) {
+				showError(songOnly);
+				break;
+			}
 			if (!isImage(file)) {
 				showError(`${file.name || 'That file'} is not an image.`);
 				continue;
@@ -399,6 +437,7 @@
 		if (added.length) {
 			attachments = [...attachments, ...added];
 			pickingGif = false;
+			pickingSong = false;
 		}
 	}
 
@@ -444,7 +483,13 @@
 
 	function onPaste(e: ClipboardEvent) {
 		const files = pastedFiles(e);
-		if (files.length === 0) return;
+		// a Deezer track link goes into the text as any link would, and offers to become the song
+		if (files.length === 0) {
+			const link = canSong ? deezerLinkOf(e.clipboardData?.getData('text/plain') ?? '') : null;
+			// once the text is in the field: the offer goes away when the link does
+			if (link) setTimeout(() => content.includes(link) && (songLink = link));
+			return;
+		}
 		e.preventDefault();
 		addFiles(files);
 	}
@@ -559,6 +604,24 @@
 		};
 	});
 
+	// the offer of a pasted Deezer link goes when the link does (or a song takes the place of it)
+	$effect(() => {
+		if (songLink && (!content.includes(songLink) || !canSong)) songLink = null;
+	});
+
+	function pickSong(picked: Song & { has_preview?: boolean }) {
+		song = picked;
+		pickingSong = false;
+		pickingGif = false;
+	}
+
+	/** the pasted link becomes the song: it comes out of the text */
+	function attachLinked(picked: Song & { has_preview?: boolean }) {
+		if (songLink) content = content.replace(songLink, '').trim();
+		songLink = null;
+		pickSong(picked);
+	}
+
 	const menuItems: AttachItem[] = $derived([
 		// docked on a phone the toolbar has no room: they're all in the menu
 		...(compact && canImages
@@ -579,7 +642,10 @@
 						label: 'GIF',
 						hint: 'Search for a GIF',
 						icon: ImagePlay,
-						onselect: () => (pickingGif = true)
+						onselect: () => {
+							pickingSong = false;
+							pickingGif = true;
+						}
 					}
 			  ]
 			: []),
@@ -606,8 +672,22 @@
 					}
 			  ]
 			: []),
-		...(canPasteImage
-			? [
+			...(canSong
+				? [
+						{
+							id: 'song',
+							label: 'Song',
+							hint: 'Share a song, with its lyrics',
+							icon: Music,
+							onselect: () => {
+								pickingGif = false;
+								pickingSong = true;
+							}
+						}
+				  ]
+				: []),
+			...(canPasteImage
+				? [
 					{
 						id: 'paste',
 						label: 'Paste image',
@@ -626,7 +706,7 @@
 	}
 
 	async function submit() {
-		if (!content.trim() && attachments.length === 0 && !gif && !voiceAttached) return;
+		if (!content.trim() && attachments.length === 0 && !gif && !song && !voiceAttached) return;
 		if (pollOptions && !content.trim()) return showError('A poll needs a question.');
 		if (pollOptions?.some((o) => !o.trim())) return showError('Fill in every poll option.');
 		// the recording was made as the profile in use: its upload isn't the other profile's
@@ -640,7 +720,8 @@
 		const key = currentKey;
 		// a recording stops here and goes as it is; the recorder is free again at once
 		const voice = voiceAttached ? await session.take() : null;
-		if (voiceAttached || (!voice && !content.trim() && attachments.length === 0 && !gif)) return;
+		if (voiceAttached || (!voice && !content.trim() && attachments.length === 0 && !gif && !song))
+			return;
 		if (voice) {
 			// saved as being sent: a reload brings it back to the composer, not twice
 			voice.sending = true;
@@ -652,6 +733,7 @@
 			attachments,
 			gif,
 			gifQuery,
+			song: song && $state.snapshot(song),
 			pollOptions: pollOptions && [...pollOptions],
 			pollMinutes,
 			voice
@@ -660,7 +742,10 @@
 		content = '';
 		attachments = [];
 		gif = null;
+		song = null;
+		songLink = null;
 		pickingGif = false;
+		pickingSong = false;
 		pollOptions = null;
 		error = null;
 		pending = [draft, ...pending];
@@ -687,7 +772,8 @@
 					quote_of: quoteOf?.id ?? null,
 					uploads,
 					gif: draft.gif,
-					poll: draft.pollOptions
+						...(draft.song ? { song: songBody(draft.song) } : {}),
+						poll: draft.pollOptions
 						? { options: draft.pollOptions, duration_minutes: draft.pollMinutes }
 						: null,
 					...(audio ? { audio } : {})
@@ -751,6 +837,7 @@
 			attachments = kept;
 			gif = draft.gif;
 			gifQuery = draft.gifQuery;
+			song = draft.song;
 			pollOptions = draft.pollOptions;
 			pollMinutes = draft.pollMinutes;
 			if (voice) session.put(voice);
@@ -864,7 +951,7 @@
 					bind:value={content}
 					bind:element={textarea}
 					maxlength={MAX_CONTENT}
-					required={(attachments.length === 0 && !gif && !voiceAttached) || !!pollOptions}
+					required={(attachments.length === 0 && !gif && !song && !voiceAttached) || !!pollOptions}
 					placeholder={pollOptions ? 'Ask a question' : placeholder}
 					placement={docked ? 'above' : 'below'}
 					maxHeight={maxHeight ??
@@ -909,7 +996,10 @@
 						aria-label={pickingGif ? 'Close GIFs' : 'Add a GIF'}
 						aria-pressed={pickingGif}
 						onmousedown={keepFocus}
-						onclick={() => (pickingGif = !pickingGif)}
+						onclick={() => {
+							pickingSong = false;
+							pickingGif = !pickingGif;
+						}}
 						class="flex cursor-pointer items-center rounded-[5px] p-[5px] outline-none hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-accent"
 						><ImagePlay
 							size={20}
@@ -956,8 +1046,37 @@
 					height={docked ? 'h-[min(18rem,35vh,calc(var(--vv-height,100dvh)*0.3))]' : undefined}
 				/>
 			{/if}
-			{#if gif}
-				<AttachmentFrame
+			{#if pickingSong && musicConfig}
+					<SongPicker
+						onpick={pickSong}
+						onclose={() => (pickingSong = false)}
+						height={docked ? 'h-[min(18rem,35vh,calc(var(--vv-height,100dvh)*0.3))]' : undefined}
+					/>
+				{/if}
+				{#if songLink && canSong && !pickingSong}
+					<SongLinkOffer
+						url={songLink}
+						onattach={attachLinked}
+						ondismiss={() => (songLink = null)}
+						{keepFocus}
+					/>
+				{/if}
+				{#if song}
+					<AttachmentFrame label="Remove song" {keepFocus} onremove={() => (song = null)}>
+						<div class="flex flex-col gap-2.5 p-2.5 pr-8">
+							<SongCard {song} link={false} bare hasPreview={song.has_preview ?? true} />
+							<Button
+								size="sm"
+								class="self-start"
+								onmousedown={keepFocus}
+								onclick={() => (editingLyrics = true)}
+								>{song.lyrics ? 'Edit lyrics' : 'Add lyrics'}</Button
+							>
+						</div>
+					</AttachmentFrame>
+				{/if}
+				{#if gif}
+					<AttachmentFrame
 					class="size-20 overflow-hidden"
 					label="Remove GIF"
 					{keepFocus}
@@ -1072,6 +1191,18 @@
 	{/if}
 </form>
 
+{#if editingLyrics && song}
+	<LyricsPicker
+		{song}
+		lookup={musicConfig?.lyrics ?? false}
+		onsave={(lines) => {
+			if (song) song = withLyrics(song, lines);
+			editingLyrics = false;
+		}}
+		onclose={() => (editingLyrics = false)}
+	/>
+{/if}
+
 <!-- docked, the bar only shows the loading mark: the reply shows up in the list once it lands -->
 {#each docked ? [] : pending as draft (draft.key)}
 	<!-- on its way: dimmed, with the loading mark, until the real post replaces it -->
@@ -1112,8 +1243,11 @@
 					<p class="text-[0.85em] text-muted">Processing the voice note…</p>
 				{/if}
 			{/if}
-			{#if draft.gif}
-				<img
+			{#if draft.song}
+					<SongCard song={draft.song} link={false} />
+				{/if}
+				{#if draft.gif}
+					<img
 					class="size-20 rounded-[5px] border border-line object-cover"
 					src={draft.gif.poster}
 					alt={draft.gif.title}

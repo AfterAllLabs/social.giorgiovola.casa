@@ -8,6 +8,7 @@
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import ImagePlay from '@lucide/svelte/icons/image-play';
+	import Music from '@lucide/svelte/icons/music';
 	import SendHorizontal from '@lucide/svelte/icons/send-horizontal';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import X from '@lucide/svelte/icons/x';
@@ -25,6 +26,12 @@
 	import QuoteCard from './QuoteCard.svelte';
 	import GifMedia from './GifMedia.svelte';
 	import GifPicker from './GifPicker.svelte';
+	import Button from './Button.svelte';
+	import SongCard from './SongCard.svelte';
+	import SongPicker from './SongPicker.svelte';
+	import SongLinkOffer from './SongLinkOffer.svelte';
+	import LyricsPicker from './LyricsPicker.svelte';
+	import { deezerLinkOf, songBody, withLyrics } from '#lib/songs.js';
 	import { shareGif } from '#lib/klipy.js';
 	import { messagePreview } from '#lib/mediaPreview.js';
 	import VoiceNotePlayer from './VoiceNotePlayer.svelte';
@@ -49,6 +56,7 @@
 		ChatMessage,
 		ChatPeer,
 		Gif,
+		Song,
 		GroupChat,
 		GroupMessage,
 		MessageReaction,
@@ -170,6 +178,14 @@
 	// KLIPY's settings, null when GIFs are off on this instance
 	const gifConfig = $derived(appPage.data.gifs ?? null);
 	let pickingGif = $state(false);
+	// songs and lyrics, null when songs are off on this instance
+	const musicConfig = $derived(appPage.data.music ?? null);
+	// a song goes with the text of a message, not with images (GIFs and voice notes are sent apart)
+	let song: (Song & { has_preview?: boolean }) | null = $state(null);
+	let pickingSong = $state(false);
+	let editingLyrics = $state(false);
+	/** a Deezer track link that was just pasted into the field, offered as a song */
+	let songLink: string | null = $state(null);
 	// voice notes: the server processes audio and this browser can record
 	let recordable = $state(false);
 	const voiceOn = $derived(recordable && !!appPage.data.voiceNotes && !!$user);
@@ -199,7 +215,9 @@
 	/** the message whose text is being changed in the composer */
 	let editing = $state<Message | null>(null);
 	// the mic takes the send button's place while there is nothing to send
-	const micSlot = $derived(voiceOn && !content.trim() && attachments.length === 0 && !editing);
+	const micSlot = $derived(
+		voiceOn && !content.trim() && attachments.length === 0 && !song && !editing
+	);
 	/** what was typed before starting an edit, given back once it ends */
 	let draftBeforeEdit = '';
 	/** the message whose menu (reactions, reply, edit, copy, delete) is open, and where to show it */
@@ -309,7 +327,8 @@
 		images: number;
 		gif?: unknown;
 		audio_ms?: number | null;
-	}) => messagePreview({ ...m, gif: !!m.gif });
+		song?: { title: string } | null;
+	}) => messagePreview({ ...m, gif: !!m.gif, song_title: m.song?.title });
 	const replyNameOf = (sender: MessageReplyTo['sender']) =>
 		sender.username === $user?.username ? 'You' : sender.name;
 	const authorNameOf = (m: Message) =>
@@ -999,6 +1018,10 @@
 	function addFiles(files: Iterable<File>) {
 		const added: Attachment[] = [];
 		for (const file of files) {
+			if (song) {
+				showError('A message with a song can only have text.');
+				break;
+			}
 			if (!isImage(file)) {
 				showError(`${file.name || 'That file'} is not an image.`);
 				continue;
@@ -1060,7 +1083,13 @@
 		// an edited message keeps its images: there's no attaching while editing
 		if (editing) return;
 		const files = pastedFiles(e);
-		if (files.length === 0) return;
+		if (files.length === 0) {
+			// a Deezer track link goes into the text as any link would, and offers to become the song
+			const link = canSong ? deezerLinkOf(e.clipboardData?.getData('text/plain') ?? '') : null;
+			// once the text is in the field: the offer goes away when the link does
+			if (link) setTimeout(() => content.includes(link) && (songLink = link));
+			return;
+		}
 		e.preventDefault();
 		addFiles(files);
 	}
@@ -1075,6 +1104,8 @@
 		gifQuery?: string;
 		/** a voice note, sent on its own like a GIF */
 		voice?: VoiceNote | null;
+		/** a song, sent with the text */
+		song?: Song | null;
 	};
 
 	// messages go out one at a time, in order, while the input is already free for the next one
@@ -1083,12 +1114,15 @@
 	async function send() {
 		if (editing) return saveEdit(editing);
 		const text = content.trim();
-		if (!text && attachments.length === 0) return;
-		const draft: Draft = { content, replyingTo, attachments };
+		if (!text && attachments.length === 0 && !song) return;
+		const draft: Draft = { content, replyingTo, attachments, song: song && $state.snapshot(song) };
 		// cleared right away, so the next message can be typed while this one is on its way
 		content = '';
 		replyingTo = null;
 		attachments = [];
+		song = null;
+		songLink = null;
+		pickingSong = false;
 		error = null;
 		resetTyping(typingTarget);
 		const key = pendingKey++;
@@ -1259,6 +1293,7 @@
 					reply_to: draft.replyingTo?.id ?? null,
 					uploads,
 					gif: draft.gif ?? null,
+					...(draft.song ? { song: songBody(draft.song) } : {}),
 					...(audio ? { audio } : {})
 				})
 			});
@@ -1307,6 +1342,7 @@
 		if (!content.trim()) content = draft.content;
 		for (const a of draft.attachments) if (a.failed) a.discard();
 		attachments = [...draft.attachments.filter((a) => !a.failed), ...attachments];
+		if (!song && draft.song && attachments.length === 0) song = draft.song;
 		if (!replyingTo && draft.replyingTo && messages.some((m) => m.id === draft.replyingTo?.id))
 			replyingTo = draft.replyingTo;
 	}
@@ -1328,8 +1364,9 @@
 
 	// the "＋" left of the field: what can be attached besides a GIF and a voice note, which stay
 	// inline. nothing to offer (editing, the image limit reached) hides it
-	const attachItems: AttachItem[] = $derived(
-		!editing && attachments.length < MAX_IMAGES
+	const canSong = $derived(!!musicConfig && !editing && !song && attachments.length === 0);
+	const attachItems: AttachItem[] = $derived([
+		...(!editing && !song && attachments.length < MAX_IMAGES
 			? [
 					{
 						id: 'images',
@@ -1339,8 +1376,40 @@
 						onselect: () => fileInput?.click()
 					}
 			  ]
-			: []
-	);
+			: []),
+		...(canSong
+			? [
+					{
+						id: 'song',
+						label: 'Song',
+						hint: 'Share a song, with its lyrics',
+						icon: Music,
+						onselect: () => {
+							pickingGif = false;
+							pickingSong = true;
+						}
+					}
+			  ]
+			: [])
+	]);
+
+	// the offer of a pasted Deezer link goes when the link does (or a song takes the place of it)
+	$effect(() => {
+		if (songLink && (!content.includes(songLink) || !canSong)) songLink = null;
+	});
+
+	function pickSong(picked: Song & { has_preview?: boolean }) {
+		song = picked;
+		pickingSong = false;
+		pickingGif = false;
+	}
+
+	/** the pasted link becomes the song: it comes out of the text */
+	function attachLinked(picked: Song & { has_preview?: boolean }) {
+		if (songLink) content = content.replace(songLink, '').trim();
+		songLink = null;
+		pickSong(picked);
+	}
 
 	function onKeydown(e: KeyboardEvent) {
 		// the voice recorder covers the field and takes the keys (VoiceRecorder)
@@ -1907,6 +1976,12 @@
 							{#if message.gif}
 								<GifMedia gif={message.gif} maxHeight={360} maxWidth="min(320px, 60vw)" />
 							{/if}
+							{#if message.song}
+								<!-- on its own dark ground, so it reads the same in both bubble colors -->
+								<div class="w-[min(300px,62vw)]">
+									<SongCard song={message.song} />
+								</div>
+							{/if}
 							{#if message.audio}
 								<!-- direct messages: the sender sees whether it was played -->
 								<div class="w-[min(300px,62vw)]">
@@ -2068,7 +2143,8 @@
 									content: draft.replyingTo.content,
 									images: draft.replyingTo.images?.length ?? 0,
 									gif: draft.replyingTo.gif,
-									audio_ms: draft.replyingTo.audio?.duration_ms ?? null
+									audio_ms: draft.replyingTo.audio?.duration_ms ?? null,
+									song: draft.replyingTo.song
 								})}</span
 							>
 						</div>
@@ -2081,6 +2157,11 @@
 							referrerpolicy="no-referrer"
 							draggable="false"
 						/>
+					{/if}
+					{#if draft.song}
+						<div class="w-[min(300px,62vw)]">
+							<SongCard song={draft.song} link={false} />
+						</div>
 					{/if}
 					{#if draft.voice}
 						<div class="w-[min(300px,62vw)]">
@@ -2183,6 +2264,38 @@
 		/>
 	{/if}
 
+	{#if pickingSong && musicConfig && !editing}
+		<SongPicker
+			onpick={pickSong}
+			onclose={() => (pickingSong = false)}
+			height="h-[min(18rem,40vh,calc(var(--vv-height,100dvh)*0.35))]"
+		/>
+	{/if}
+
+	{#if songLink && canSong && !pickingSong}
+		<SongLinkOffer
+			url={songLink}
+			onattach={attachLinked}
+			ondismiss={() => (songLink = null)}
+			{keepFocus}
+		/>
+	{/if}
+
+	{#if song}
+		<AttachmentFrame label="Remove song" {keepFocus} onremove={() => (song = null)}>
+			<div class="flex flex-col gap-2.5 p-2.5 pr-8">
+				<SongCard {song} link={false} bare hasPreview={song.has_preview ?? true} />
+				<Button
+					size="sm"
+					class="self-start"
+					onmousedown={keepFocus}
+					onclick={() => (editingLyrics = true)}
+					>{song.lyrics ? 'Edit lyrics' : 'Add lyrics'}</Button
+				>
+			</div>
+		</AttachmentFrame>
+	{/if}
+
 	{#if attachments.length > 0}
 		<div class="flex flex-wrap gap-2.5">
 			{#each attachments as attachment (attachment.url)}
@@ -2240,7 +2353,8 @@
 						content: editing.content,
 						images: editing.images?.length ?? 0,
 						gif: editing.gif,
-						audio_ms: editing.audio?.duration_ms ?? null
+						audio_ms: editing.audio?.duration_ms ?? null,
+						song: editing.song
 					})}
 				</p>
 			</button>
@@ -2272,7 +2386,8 @@
 						content: replyingTo.content,
 						images: replyingTo.images?.length ?? 0,
 						gif: replyingTo.gif,
-						audio_ms: replyingTo.audio?.duration_ms ?? null
+						audio_ms: replyingTo.audio?.duration_ms ?? null,
+						song: replyingTo.song
 					})}
 				</p>
 			</button>
@@ -2331,14 +2446,17 @@
 					onkeydown={onKeydown}
 					oninput={onInput}
 				/>
-				{#if gifConfig && !editing}
+				{#if gifConfig && !editing && !song}
 					<button
 						type="button"
 						title={pickingGif ? 'Close GIFs' : 'Send a GIF'}
 						aria-label={pickingGif ? 'Close GIFs' : 'Send a GIF'}
 						aria-pressed={pickingGif}
 						onmousedown={keepFocus}
-						onclick={() => (pickingGif = !pickingGif)}
+						onclick={() => {
+							pickingSong = false;
+							pickingGif = !pickingGif;
+						}}
 						class="flex shrink-0 cursor-pointer items-center self-end p-2.5 opacity-80 outline-none hover:opacity-100 focus-visible:text-accent"
 						><ImagePlay
 							size={20}
@@ -2377,6 +2495,17 @@
 				>
 			{/if}
 		</form>
+	{/if}
+	{#if editingLyrics && song}
+		<LyricsPicker
+			{song}
+			lookup={musicConfig?.lyrics ?? false}
+			onsave={(lines) => {
+				if (song) song = withLyrics(song, lines);
+				editingLyrics = false;
+			}}
+			onclose={() => (editingLyrics = false)}
+		/>
 	{/if}
 	<!-- out of the way while a message is written, also where the page shrinks for the keyboard
 		instead (Android) -->

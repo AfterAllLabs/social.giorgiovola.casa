@@ -8,6 +8,7 @@ import { gate, keepPrivate } from '#lib/server/membersOnly.js';
 import { startPushWorker, stopPushWorker } from '#lib/server/pushOutbox.js';
 import { startNotificationRetention } from '#lib/server/notificationRetention.js';
 import {
+	SONGS,
 	VOICE_NOTES,
 	clientFeatures,
 	fallbacksFor,
@@ -50,10 +51,10 @@ export const handle = (async ({ event, resolve }) => {
 	// MEMBERS_ONLY: signed-out visitors only reach the login pages (src/lib/server/membersOnly.ts)
 	let response = (await authenticate(event)) ?? gate(event);
 	if (!response) {
-		// the session cookie only comes with this server's own web UI, which plays voice notes. It
-		// doesn't declare `songs` until it shows them: until then it gets the text line too
-		if (event.locals.auth === 'cookie' && !event.locals.clientFeatures.has(VOICE_NOTES))
-			event.locals.clientFeatures = new Set([...event.locals.clientFeatures, VOICE_NOTES]);
+		// the session cookie only comes with this server's own web UI, which plays voice notes and
+		// shows songs, also on the loads that run on the server (they have no header)
+		if (event.locals.auth === 'cookie')
+			event.locals.clientFeatures = new Set([...event.locals.clientFeatures, VOICE_NOTES, SONGS]);
 		response = await shareAuth(event.locals, () => resolve(event));
 		// unknown routes and methods under /api/v1 answer with the API's error shape too
 		if (

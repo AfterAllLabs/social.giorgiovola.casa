@@ -11,10 +11,11 @@ export const API = '/api/v1';
 export const ACT_AS_HEADER = 'X-Act-As';
 
 /**
- * What this client supports, sent with every API call: without `voice-notes` the server fills
- * the text of voice notes with a fallback for clients that can't play them (/api.txt).
+ * What this client supports, sent with every API call: without `voice-notes` or `songs` the
+ * server fills the text of voice notes and songs with a fallback for clients that can't show
+ * them (/api.txt).
  */
-export const CLIENT_FEATURES = 'voice-notes';
+export const CLIENT_FEATURES = 'voice-notes,songs';
 export const FEATURES_HEADER = { 'X-Client-Features': CLIENT_FEATURES };
 
 export class ApiError extends Error {
