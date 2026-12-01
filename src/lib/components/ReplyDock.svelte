@@ -56,7 +56,7 @@
 	data-keyboard-fit
 	data-bottom-cover
 	{...writingHandlers}
-	class="fixed right-0 left-0 z-998 has-[[data-profile-picker]]:z-1000 border-t border-line bg-background p-2.5 {keyboard.inset ||
+	class="fixed right-0 left-0 z-998 has-[[data-profile-picker],[data-attach-menu]]:z-1000 border-t border-line bg-background p-2.5 {keyboard.inset ||
 	!keyboard.hideBar
 		? ''
 		: 'pb-[calc(10px+env(safe-area-inset-bottom))]'}"

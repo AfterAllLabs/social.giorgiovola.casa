@@ -26,6 +26,7 @@ src/routes/messages/+layout.svelte
 src/lib/components/BottomNav.svelte
 src/lib/components/MobileHeader.svelte
 src/lib/components/PostComposer.svelte
+src/lib/components/AttachmentFrame.svelte
 src/routes/+layout.svelte
 src/routes/settings/+layout.svelte
 .wrangler
