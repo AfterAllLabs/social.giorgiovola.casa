@@ -86,6 +86,9 @@ export function afterPageChange(fn: (nav: AfterNavigate) => void) {
 
 const overlays = () => page.state.overlays ?? [];
 
+/** Whether the overlay `name` still holds its history entry (reactive). */
+export const hasOverlay = (name: string) => overlays().includes(name);
+
 /**
  * Gives an overlay its own history entry while it's open: back closes it, and closing it by
  * other means (its close button, Escape) takes the entry away again. Call during component init.

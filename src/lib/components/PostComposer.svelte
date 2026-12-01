@@ -4,12 +4,17 @@
 	import ImagePlay from '@lucide/svelte/icons/image-play';
 	import SendHorizontal from '@lucide/svelte/icons/send-horizontal';
 	import X from '@lucide/svelte/icons/x';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ClipboardPaste from '@lucide/svelte/icons/clipboard-paste';
 	import Mic from '@lucide/svelte/icons/mic';
 	import { canReadClipboard, clipboardImages, pastedFiles } from '#lib/clipboard.js';
 	import { ACT_AS_HEADER, api, errorOf } from '#lib/api.js';
 	import { actingAs, myProfiles } from '#lib/actingAs.svelte.js';
 	import ProfilePicker from './ProfilePicker.svelte';
+	import AttachMenu from './AttachMenu.svelte';
+	import AttachmentFrame from './AttachmentFrame.svelte';
+	import CharRing from './CharRing.svelte';
+	import type { AttachItem } from '#lib/attachMenu.js';
 	import { onMount, untrack } from 'svelte';
 	import type { Gif, Post, QuotedPost } from '#lib/types.js';
 	import { shareGif } from '#lib/klipy.js';
@@ -82,6 +87,8 @@
 	// KLIPY's settings, null when GIFs are off on this instance
 	const gifConfig = $derived(page.data.gifs ?? null);
 
+	/** the server's limit for a post's text (validation.ts) */
+	const MAX_CONTENT = 2000;
 	const MAX_IMAGES = 5;
 	const MAX_BYTES = 10 * 1024 * 1024;
 	const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i;
@@ -134,6 +141,12 @@
 	// the send button is always in view, beside the field, so a reply can always be posted
 	// (SGC-54): only the attachment buttons fold away
 	let expanded = $state(false);
+	// touch keyboards only paste text: a menu row reads an image from the clipboard instead
+	let canPaste = $state(false);
+	let finePointer = $state(true);
+	// docked, on a phone: only the "＋", with every tool in its menu
+	let narrow = $state(false);
+	const compact = $derived(docked && narrow);
 	let errorTimeout: ReturnType<typeof setTimeout>;
 	/** submits still running, waited for before switching profile */
 	const inflight = new Set<Promise<void>>();
@@ -191,19 +204,18 @@
 	const session = new VoiceSession(() => voicePrefix(voiceKey));
 	/** recording or reviewing a voice note: no images, GIF or poll then */
 	const voiceAttached = $derived(session.recorder.active);
-	// why the mic can't be used now (a voice note takes a caption, nothing else)
-	const micBlocked = $derived(
-		asHeader
-			? 'A voice note is posted by the profile in use: pick it to record'
-			: attachments.length > 0
-			? 'A voice note can’t have images: remove them to record'
-			: gif
-			? 'A voice note can’t have a GIF: remove it to record'
-			: pollOptions
-			? 'A voice note can’t have a poll: remove it to record'
-			: null
+	// ---- what can be attached now. a tool that can't be combined with what's attached is hidden
+	// (a voice note takes a caption, nothing else; a GIF takes the place of images; the voice note
+	// is posted by the profile in use), and comes back when the attachment is removed
+	const canImages = $derived(!gif && !voiceAttached && attachments.length < MAX_IMAGES);
+	const canGif = $derived(!!gifConfig && attachments.length === 0 && !voiceAttached);
+	const canPoll = $derived(!pollOptions && !voiceAttached);
+	const canPasteImage = $derived(canPaste && !finePointer && canImages);
+	const canVoice = $derived(
+		voiceOn && !voiceAttached && !asHeader && attachments.length === 0 && !gif && !pollOptions
 	);
-	const voiceOnly = 'A post with a voice note can only have a caption';
+	// for what bypasses the toolbar (a paste, a drop)
+	const voiceOnly = 'A post with a voice note can only have a caption.';
 	const me = $derived(
 		poster
 			? { username: poster.username, name: poster.name, avatar: poster.avatar }
@@ -213,7 +225,7 @@
 	);
 
 	function startVoice() {
-		if (micBlocked || session.shown) return;
+		if (!canVoice || session.shown) return;
 		pickingGif = false;
 		void session.startLocked();
 	}
@@ -240,6 +252,7 @@
 			attachments.length > 0 ||
 			!!pollOptions ||
 			session.shown ||
+			!!gif ||
 			!!asHeader
 	);
 	/** false until the saved draft was looked at: saving before would overwrite it */
@@ -362,7 +375,7 @@
 		const added: Attachment[] = [];
 		for (const file of files) {
 			if (voiceAttached) {
-				showError(`${voiceOnly}.`);
+				showError(voiceOnly);
 				break;
 			}
 			if (gif) {
@@ -383,7 +396,10 @@
 			}
 			added.push(stage(file));
 		}
-		if (added.length) attachments = [...attachments, ...added];
+		if (added.length) {
+			attachments = [...attachments, ...added];
+			pickingGif = false;
+		}
 	}
 
 	/** starts uploading `file` as an attachment */
@@ -433,8 +449,7 @@
 		addFiles(files);
 	}
 
-	// touch keyboards only paste text: a button reads an image from the clipboard instead
-	let canPaste = $state(false);
+
 	async function pasteImage() {
 		let files: File[];
 		try {
@@ -455,6 +470,15 @@
 		if (autofocus) textarea?.focus();
 		canPaste = canReadClipboard();
 		recordable = canRecord();
+		const fine = matchMedia('(pointer: fine)');
+		const small = matchMedia('(max-width: 639px)');
+		const onMedia = () => {
+			finePointer = fine.matches;
+			narrow = small.matches;
+		};
+		onMedia();
+		fine.addEventListener('change', onMedia);
+		small.addEventListener('change', onMedia);
 		const unwatchMic = session.watchPermission();
 		const onDragEnter = (e: DragEvent) => {
 			if (!hasFiles(e)) return;
@@ -517,6 +541,8 @@
 			persist();
 			destroyed = true;
 			unwatchMic();
+			fine.removeEventListener('change', onMedia);
+			small.removeEventListener('change', onMedia);
 			// closed mid-recording: it stops into review and stays a draft for next time
 			session.dispose();
 			unregister();
@@ -532,6 +558,66 @@
 			for (const draft of pending) for (const a of draft.attachments) a.release();
 		};
 	});
+
+	const menuItems: AttachItem[] = $derived([
+		// docked on a phone the toolbar has no room: they're all in the menu
+		...(compact && canImages
+			? [
+					{
+						id: 'images',
+						label: 'Images',
+						hint: `Up to ${MAX_IMAGES} photos`,
+						icon: ImageIcon,
+						onselect: () => fileInput?.click()
+					}
+			  ]
+			: []),
+		...(compact && canGif && !pickingGif
+			? [
+					{
+						id: 'gif',
+						label: 'GIF',
+						hint: 'Search for a GIF',
+						icon: ImagePlay,
+						onselect: () => (pickingGif = true)
+					}
+			  ]
+			: []),
+		...(compact && canVoice
+			? [
+					{
+						id: 'voice',
+						label: 'Voice note',
+						hint: 'Record yourself',
+						icon: Mic,
+						onselect: startVoice,
+						afterClose: true
+					}
+			  ]
+			: []),
+		...(canPoll
+			? [
+					{
+						id: 'poll',
+						label: 'Poll',
+						hint: 'Ask a question, up to 4 options',
+						icon: ChartNoAxesColumn,
+						onselect: () => (pollOptions = ['', ''])
+					}
+			  ]
+			: []),
+		...(canPasteImage
+			? [
+					{
+						id: 'paste',
+						label: 'Paste image',
+						hint: 'From your clipboard',
+						icon: ClipboardPaste,
+						onselect: pasteImage
+					}
+			  ]
+			: [])
+	]);
 
 	function pickGif(picked: Gif, query: string) {
 		gif = picked;
@@ -681,10 +767,52 @@
 		onmousedown={keepFocus}
 		class="{docked
 			? 'shrink-0'
-			: 'ml-auto'} w-10 transition-transform duration-200 ease-out hover:scale-115 hover:rotate-15 hover:bg-accent! hover:text-background!"
+			: ''} w-10 transition-transform duration-200 ease-out hover:scale-115 hover:rotate-15 hover:bg-accent! hover:text-background!"
 		aria-label="Post"
 		title="Post"><SendHorizontal size={18} strokeWidth={1.8} /></Button
 	>
+{/snippet}
+
+<!-- the avatar left of the field says who posts: with several profiles it opens the list of them -->
+{#snippet avatar()}
+	{#if profiles.length > 1}
+		<div class="relative flex shrink-0">
+			<button
+				type="button"
+				title="Posting as @{posterName}"
+				aria-label="Posting as @{posterName}"
+				aria-haspopup="menu"
+				aria-expanded={choosing}
+				onmousedown={keepFocus}
+				onclick={() => (choosing = !choosing)}
+				class="relative flex cursor-pointer rounded-full outline-none hover:opacity-90 focus-visible:outline-2 focus-visible:outline-accent"
+				><img
+					class="max-w-none rounded-full object-cover"
+					src={getAvatar(me, docked ? 32 : 45)}
+					alt=""
+					width={docked ? 32 : 45}
+					height={docked ? 32 : 45}
+				/>
+				<span
+					class="absolute -right-0.5 -bottom-0.5 flex size-4 items-center justify-center rounded-full border border-line bg-background"
+					><ChevronDown size={10} strokeWidth={2.5} /></span
+				></button
+			>
+			{#if choosing}
+				<ProfilePicker
+					title="Posting as"
+					profiles={profiles.map((p) => ({ ...p, current: p.username === posterName }))}
+					onpick={(username) => {
+						picked = username;
+						choosing = false;
+					}}
+					onclose={() => (choosing = false)}
+				/>
+			{/if}
+		</div>
+	{:else if !docked && $user}
+		<Avatar user={me} size={45} clickable={false} />
+	{/if}
 {/snippet}
 
 {#if dragging}
@@ -718,263 +846,225 @@
 	}}
 	onpaste={onPaste}
 >
-	<!-- docked: the send button beside the field, on its last line -->
-	<div class={docked ? 'flex items-end gap-[5px]' : 'flex flex-col'}>
-		<MentionInput
-			bind:value={content}
-			bind:element={textarea}
-			required={(attachments.length === 0 && !gif && !voiceAttached) || !!pollOptions}
-			placeholder={pollOptions ? 'Ask a question' : placeholder}
-			placement={docked ? 'above' : 'below'}
-			maxHeight={maxHeight ??
-				(docked
-					? // the buttons under it stay above the keyboard (--vv-height, keyboard.svelte.ts)
-					  'max-h-[min(30vh,calc(var(--vv-height,100dvh)-8rem))]'
-					: undefined)}
-			inputClass={docked
-				? 'rounded-[15px] bg-black px-2.5 py-2 outline-none'
-				: 'bg-transparent p-2.5 outline-none'}
-		/>
-		{#if docked}
-			{#if pending.length > 0}
-				<span class="flex shrink-0 self-center" aria-busy="true"><LoadingScreen size={20} /></span>
-			{/if}
-			<span class="flex h-10 shrink-0 items-center">{@render send()}</span>
-		{/if}
-	</div>
-	<div class="flex items-center gap-[5px] {tools ? '' : 'hidden'}">
-		<input
-			bind:this={fileInput}
-			onchange={onFilesSelected}
-			type="file"
-			accept="image/*"
-			multiple
-			hidden
-		/>
-		{#if profiles.length > 1}
-			<!-- the avatar says who posts and opens the list of the account's profiles -->
-			<div class="relative flex">
-				<button
-					type="button"
-					title="Posting as @{posterName}"
-					aria-label="Posting as @{posterName}"
-					aria-haspopup="menu"
-					aria-expanded={choosing}
-					onmousedown={keepFocus}
-					onclick={() => (choosing = !choosing)}
-					class="flex cursor-pointer items-center rounded-full p-[3px] outline-none hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-accent"
-					><img
-						class="size-6 max-w-none rounded-full object-cover"
-						src={getAvatar(me, 24)}
-						alt=""
-						width="24"
-						height="24"
-					/></button
-				>
-				{#if choosing}
-					<ProfilePicker
-						title="Posting as"
-						profiles={profiles.map((p) => ({ ...p, current: p.username === posterName }))}
-						onpick={(username) => {
-							picked = username;
-							choosing = false;
-						}}
-						onclose={() => (choosing = false)}
-					/>
+	<input
+		bind:this={fileInput}
+		onchange={onFilesSelected}
+		type="file"
+		accept="image/*"
+		multiple
+		hidden
+	/>
+	<!-- the draft reads like the post it becomes: the avatar on the left, everything else beside it -->
+	<div class="flex items-start gap-2.5">
+		{@render avatar()}
+		<div class="flex min-w-0 flex-1 flex-col {docked ? 'gap-[5px]' : 'gap-2.5'}">
+			<!-- docked: the send button beside the field, on its last line -->
+			<div class={docked ? 'flex items-end gap-[5px]' : 'flex flex-col'}>
+				<MentionInput
+					bind:value={content}
+					bind:element={textarea}
+					maxlength={MAX_CONTENT}
+					required={(attachments.length === 0 && !gif && !voiceAttached) || !!pollOptions}
+					placeholder={pollOptions ? 'Ask a question' : placeholder}
+					placement={docked ? 'above' : 'below'}
+					maxHeight={maxHeight ??
+						(docked
+							? // the buttons under it stay above the keyboard (--vv-height, keyboard.svelte.ts)
+							  'max-h-[min(30vh,calc(var(--vv-height,100dvh)-8rem))]'
+							: undefined)}
+					inputClass={docked
+						? 'rounded-[15px] bg-black px-2.5 py-2 outline-none'
+						: 'bg-transparent py-2.5 outline-none'}
+				/>
+				{#if docked}
+					{#if pending.length > 0}
+						<span class="flex shrink-0 self-center" aria-busy="true"
+							><LoadingScreen size={20} /></span
+						>
+					{/if}
+					<span class="flex h-10 shrink-0 items-center gap-[5px]">
+						<CharRing length={content.length} max={MAX_CONTENT} />
+						{@render send()}
+					</span>
 				{/if}
 			</div>
-		{/if}
-		<button
-			type="button"
-			title={voiceAttached ? voiceOnly : 'Attach images'}
-			aria-label="Attach images"
-			disabled={attachments.length >= MAX_IMAGES || !!gif || voiceAttached}
-			onmousedown={keepFocus}
-			onclick={() => fileInput?.click()}
-			class="flex cursor-pointer items-center rounded-[5px] p-[5px] outline-none hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-default disabled:opacity-40"
-			><ImageIcon size={20} strokeWidth={1.8} /></button
-		>
-		{#if gifConfig}
-			<button
-				type="button"
-				title={voiceAttached ? voiceOnly : pickingGif ? 'Close GIFs' : 'Add a GIF'}
-				aria-label={pickingGif ? 'Close GIFs' : 'Add a GIF'}
-				aria-pressed={pickingGif}
-				disabled={attachments.length > 0 || voiceAttached}
-				onmousedown={keepFocus}
-				onclick={() => (pickingGif = !pickingGif)}
-				class="flex cursor-pointer items-center rounded-[5px] p-[5px] outline-none hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-default disabled:opacity-40"
-				><ImagePlay size={20} strokeWidth={1.8} class={pickingGif ? 'text-accent' : ''} /></button
-			>
-		{/if}
-		<button
-			type="button"
-			title={voiceAttached ? voiceOnly : pollOptions ? 'Remove poll' : 'Add a poll'}
-			aria-label={pollOptions ? 'Remove poll' : 'Add a poll'}
-			aria-pressed={!!pollOptions}
-			disabled={voiceAttached}
-			onmousedown={keepFocus}
-			onclick={() => (pollOptions = pollOptions ? null : ['', ''])}
-			class="flex cursor-pointer items-center rounded-[5px] p-[5px] outline-none hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-default disabled:opacity-40"
-			><ChartNoAxesColumn
-				size={20}
-				strokeWidth={1.8}
-				class={pollOptions ? 'text-accent' : ''}
-			/></button
-		>
-		{#if canPaste}
-			<button
-				type="button"
-				title={voiceAttached ? voiceOnly : 'Paste image'}
-				aria-label="Paste image"
-				disabled={attachments.length >= MAX_IMAGES || !!gif || voiceAttached}
-				onmousedown={keepFocus}
-				onclick={pasteImage}
-				class="flex cursor-pointer items-center rounded-[5px] p-[5px] outline-none pointer-fine:hidden hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-default disabled:opacity-40"
-				><ClipboardPaste size={20} strokeWidth={1.8} /></button
-			>
-		{/if}
-		{#if voiceOn}
-			<!-- records hands free at once (no hold: writing a post is a slower, deliberate flow) -->
-			<button
-				type="button"
-				title={micBlocked ?? (voiceAttached ? 'Recording a voice note' : 'Record a voice note')}
-				aria-label="Record a voice note"
-				aria-pressed={voiceAttached}
-				disabled={!!micBlocked || voiceAttached}
-				onmousedown={keepFocus}
-				onclick={startVoice}
-				class="flex cursor-pointer items-center rounded-[5px] p-[5px] outline-none hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-default disabled:opacity-40"
-				><Mic size={20} strokeWidth={1.8} class={voiceAttached ? 'text-accent' : ''} /></button
-			>
-		{/if}
-		{#if !docked && !formId}
-			{@render send()}
-		{/if}
-	</div>
-	{#if session.shown || session.hint || session.micError}
-		<ComposerVoice {session} {me} {keepFocus} />
-	{/if}
-	{#if pickingGif && gifConfig}
-		<GifPicker
-			config={gifConfig}
-			onpick={pickGif}
-			onclose={() => (pickingGif = false)}
-			height={docked ? 'h-[min(18rem,35vh,calc(var(--vv-height,100dvh)*0.3))]' : undefined}
-		/>
-	{/if}
-	{#if gif}
-		<div class="relative size-20 overflow-hidden rounded-[5px] border border-line">
-			<img
-				class="size-full object-cover"
-				src={gif.poster}
-				alt={gif.title}
-				referrerpolicy="no-referrer"
-			/>
-			<span
-				class="absolute bottom-0.5 left-0.5 rounded-full bg-black/70 px-[5px] text-[0.75em] font-bold"
-				>GIF</span
-			>
-			<button
-				type="button"
-				title="Remove"
-				aria-label="Remove GIF"
-				onmousedown={keepFocus}
-				onclick={() => (gif = null)}
-				class="absolute top-0.5 right-0.5 flex size-5 cursor-pointer items-center justify-center rounded-full bg-background/80 outline-none hover:bg-danger"
-				><X size={12} /></button
-			>
-		</div>
-	{/if}
-	{#if attachments.length > 0}
-		<div class="flex flex-wrap gap-2.5">
-			{#each attachments as attachment (attachment.url)}
-				<div class="relative size-20 overflow-hidden rounded-[5px] border border-line">
-					{#if canEdit(attachment.file)}
-						<button
-							type="button"
-							class="block size-full cursor-pointer outline-none focus-visible:opacity-80"
-							title="Edit image"
-							aria-label="Edit image"
-							onmousedown={keepFocus}
-							onclick={() => editAttachment(attachment)}
-						>
-							<img class="size-full object-cover" src={attachment.url} alt="" />
-							<span
-								class="absolute bottom-0.5 left-0.5 flex size-5 items-center justify-center rounded-full bg-background/80"
-								><Pencil size={11} /></span
-							>
-						</button>
-					{:else}
-						<img class="size-full object-cover" src={attachment.url} alt="" />
-					{/if}
-					{#if !attachment.id}
-						<div
-							class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50"
-						>
-							<UploadProgress progress={attachment.progress} />
-						</div>
-					{/if}
+			<!-- three quick tools and the "＋" with the rest. what can't go with what's attached isn't
+				shown -->
+			<div class="flex items-center gap-[5px] {tools ? '' : 'hidden'}">
+				{#if !compact && canImages}
 					<button
 						type="button"
-						title="Remove"
-						aria-label="Remove image"
+						title="Attach images"
+						aria-label="Attach images"
 						onmousedown={keepFocus}
-						onclick={() => removeAttachment(attachment)}
-						class="absolute top-0.5 right-0.5 flex size-5 cursor-pointer items-center justify-center rounded-full bg-background/80 outline-none hover:bg-danger"
-						><X size={12} /></button
+						onclick={() => fileInput?.click()}
+						class="flex cursor-pointer items-center rounded-[5px] p-[5px] outline-none hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-accent"
+						><ImageIcon size={20} strokeWidth={1.8} /></button
 					>
-				</div>
-			{/each}
-		</div>
-	{/if}
-	{#if pollOptions}
-		<div class="flex flex-col gap-2.5 rounded-[10px] bg-black/70 p-2.5">
-			{#each pollOptions as option, i}
-				<div class="flex items-end gap-2.5">
-					<label class="flex flex-1 flex-col">
-						<span class="text-[0.8em] opacity-80">Option {i + 1}</span>
-						<input
-							class="border-b bg-transparent p-[5px] outline-none focus:border-accent"
-							bind:value={pollOptions[i]}
-							maxlength={MAX_POLL_OPTION}
-							placeholder={i < 2 || option ? '' : 'Optional'}
-						/>
-					</label>
-					{#if pollOptions.length > 2}
-						<button
-							type="button"
-							title="Remove option"
-							aria-label="Remove option {i + 1}"
-							onmousedown={keepFocus}
-							onclick={() => removeOption(i)}
-							class="flex size-6 cursor-pointer items-center justify-center rounded-full outline-none hover:bg-danger"
-							><X size={14} /></button
-						>
-					{/if}
-				</div>
-			{/each}
-			<div class="flex flex-wrap items-end justify-between gap-2.5">
-				<label class="flex flex-col">
-					<span class="text-[0.8em] opacity-80">Poll length</span>
-					<select
-						class="cursor-pointer border-b bg-background p-[5px] outline-none focus:border-accent"
-						bind:value={pollMinutes}
+				{/if}
+				{#if !compact && canGif}
+					<button
+						type="button"
+						title={pickingGif ? 'Close GIFs' : 'Add a GIF'}
+						aria-label={pickingGif ? 'Close GIFs' : 'Add a GIF'}
+						aria-pressed={pickingGif}
+						onmousedown={keepFocus}
+						onclick={() => (pickingGif = !pickingGif)}
+						class="flex cursor-pointer items-center rounded-[5px] p-[5px] outline-none hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-accent"
+						><ImagePlay
+							size={20}
+							strokeWidth={1.8}
+							class={pickingGif ? 'text-accent' : ''}
+						/></button
 					>
-						{#each POLL_DURATIONS as [minutes, label]}
-							<option value={minutes}>{label}</option>
-						{/each}
-					</select>
-				</label>
-				{#if pollOptions.length < MAX_POLL_OPTIONS}
-					<Button size="sm" onmousedown={keepFocus} onclick={addOption}>Add option</Button>
+				{/if}
+				{#if !compact && canVoice}
+					<!-- records hands free at once (no hold: writing a post is a slower, deliberate flow) -->
+					<button
+						type="button"
+						title="Record a voice note"
+						aria-label="Record a voice note"
+						onmousedown={keepFocus}
+						onclick={startVoice}
+						class="flex cursor-pointer items-center rounded-[5px] p-[5px] outline-none hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-accent"
+						><Mic size={20} strokeWidth={1.8} /></button
+					>
+				{/if}
+				<AttachMenu
+					items={menuItems}
+					{keepFocus}
+					label="Add to your post"
+					title="Add to your post"
+				/>
+				{#if !docked}
+					<div class="ml-auto flex items-center gap-2.5">
+						<CharRing length={content.length} max={MAX_CONTENT} />
+						{#if !formId}
+							{@render send()}
+						{/if}
+					</div>
 				{/if}
 			</div>
+			{#if session.shown || session.hint || session.micError}
+				<ComposerVoice {session} {me} {keepFocus} />
+			{/if}
+			{#if pickingGif && gifConfig}
+				<GifPicker
+					config={gifConfig}
+					onpick={pickGif}
+					onclose={() => (pickingGif = false)}
+					height={docked ? 'h-[min(18rem,35vh,calc(var(--vv-height,100dvh)*0.3))]' : undefined}
+				/>
+			{/if}
+			{#if gif}
+				<AttachmentFrame
+					class="size-20 overflow-hidden"
+					label="Remove GIF"
+					{keepFocus}
+					onremove={() => (gif = null)}
+				>
+					<img
+						class="size-full object-cover"
+						src={gif.poster}
+						alt={gif.title}
+						referrerpolicy="no-referrer"
+					/>
+					<span
+						class="absolute bottom-0.5 left-0.5 rounded-full bg-black/70 px-[5px] text-[0.75em] font-bold"
+						>GIF</span
+					>
+				</AttachmentFrame>
+			{/if}
+			{#if attachments.length > 0}
+				<div class="flex flex-wrap gap-2.5">
+					{#each attachments as attachment (attachment.url)}
+						<AttachmentFrame
+							class="size-20 overflow-hidden"
+							label="Remove image"
+							{keepFocus}
+							onremove={() => removeAttachment(attachment)}
+						>
+							{#if canEdit(attachment.file)}
+								<button
+									type="button"
+									class="block size-full cursor-pointer outline-none focus-visible:opacity-80"
+									title="Edit image"
+									aria-label="Edit image"
+									onmousedown={keepFocus}
+									onclick={() => editAttachment(attachment)}
+								>
+									<img class="size-full object-cover" src={attachment.url} alt="" />
+									<span
+										class="absolute bottom-0.5 left-0.5 flex size-5 items-center justify-center rounded-full bg-background/80"
+										><Pencil size={11} /></span
+									>
+								</button>
+							{:else}
+								<img class="size-full object-cover" src={attachment.url} alt="" />
+							{/if}
+							{#if !attachment.id}
+								<div
+									class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50"
+								>
+									<UploadProgress progress={attachment.progress} />
+								</div>
+							{/if}
+						</AttachmentFrame>
+					{/each}
+				</div>
+			{/if}
+			{#if pollOptions}
+				<AttachmentFrame label="Remove poll" {keepFocus} onremove={() => (pollOptions = null)}>
+					<div class="flex flex-col gap-2.5 p-2.5">
+						<p class="pr-6 text-[0.8em] opacity-80">Poll</p>
+						{#each pollOptions as option, i}
+							<div class="flex items-end gap-2.5">
+								<label class="flex flex-1 flex-col">
+									<span class="text-[0.8em] opacity-80">Option {i + 1}</span>
+									<input
+										class="border-b bg-transparent p-[5px] outline-none focus:border-accent"
+										bind:value={pollOptions[i]}
+										maxlength={MAX_POLL_OPTION}
+										placeholder={i < 2 || option ? '' : 'Optional'}
+									/>
+								</label>
+								{#if pollOptions.length > 2}
+									<button
+										type="button"
+										title="Remove option"
+										aria-label="Remove option {i + 1}"
+										onmousedown={keepFocus}
+										onclick={() => removeOption(i)}
+										class="flex size-6 cursor-pointer items-center justify-center rounded-full outline-none hover:bg-danger"
+										><X size={14} /></button
+									>
+								{/if}
+							</div>
+						{/each}
+						<div class="flex flex-wrap items-end justify-between gap-2.5">
+							<label class="flex flex-col">
+								<span class="text-[0.8em] opacity-80">Poll length</span>
+								<select
+									class="cursor-pointer border-b bg-background p-[5px] outline-none focus:border-accent"
+									bind:value={pollMinutes}
+								>
+									{#each POLL_DURATIONS as [minutes, label]}
+										<option value={minutes}>{label}</option>
+									{/each}
+								</select>
+							</label>
+							{#if pollOptions.length < MAX_POLL_OPTIONS}
+								<Button size="sm" onmousedown={keepFocus} onclick={addOption}>Add option</Button>
+							{/if}
+						</div>
+					</div>
+				</AttachmentFrame>
+			{/if}
+			{#if quoteOf}
+				<QuoteCard quote={quoteOf} link={false} />
+			{/if}
 		</div>
-	{/if}
-	{#if quoteOf}
-		<QuoteCard quote={quoteOf} link={false} />
-	{/if}
+	</div>
 	{#if !docked && !alone}
 		<!-- divides the composer from the posts below: thin and rounded -->
 		<!-- prettier-ignore -->

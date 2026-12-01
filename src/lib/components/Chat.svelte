@@ -17,6 +17,9 @@
 	import Avatar from './Avatar.svelte';
 	import LoadingScreen from './LoadingScreen.svelte';
 	import UploadProgress from './UploadProgress.svelte';
+	import AttachMenu from './AttachMenu.svelte';
+	import AttachmentFrame from './AttachmentFrame.svelte';
+	import type { AttachItem } from '#lib/attachMenu.js';
 	import { Attachment, UploadError, uploadIds } from '#lib/attachment.svelte.js';
 	import { canEdit, editImage } from '#lib/photoEditor.svelte.js';
 	import QuoteCard from './QuoteCard.svelte';
@@ -1323,6 +1326,22 @@
 		if (touching && !(e.target as Element).closest('a, img')) keepFocus(e);
 	}
 
+	// the "＋" left of the field: what can be attached besides a GIF and a voice note, which stay
+	// inline. nothing to offer (editing, the image limit reached) hides it
+	const attachItems: AttachItem[] = $derived(
+		!editing && attachments.length < MAX_IMAGES
+			? [
+					{
+						id: 'images',
+						label: 'Images',
+						hint: `Up to ${MAX_IMAGES} photos`,
+						icon: ImageIcon,
+						onselect: () => fileInput?.click()
+					}
+			  ]
+			: []
+	);
+
 	function onKeydown(e: KeyboardEvent) {
 		// the voice recorder covers the field and takes the keys (VoiceRecorder)
 		if (recording) return;
@@ -2167,7 +2186,12 @@
 	{#if attachments.length > 0}
 		<div class="flex flex-wrap gap-2.5">
 			{#each attachments as attachment (attachment.url)}
-				<div class="relative size-16 overflow-hidden rounded-[5px] border border-line">
+				<AttachmentFrame
+					class="size-16 overflow-hidden"
+					label="Remove image"
+					{keepFocus}
+					onremove={() => removeAttachment(attachment)}
+				>
 					{#if canEdit(attachment.file)}
 						<button
 							type="button"
@@ -2193,16 +2217,7 @@
 							<UploadProgress progress={attachment.progress} />
 						</div>
 					{/if}
-					<button
-						type="button"
-						title="Remove"
-						aria-label="Remove image"
-						onmousedown={keepFocus}
-						onclick={() => removeAttachment(attachment)}
-						class="absolute top-0.5 right-0.5 flex size-5 cursor-pointer items-center justify-center rounded-full bg-background/80 outline-none hover:bg-danger"
-						><X size={12} /></button
-					>
-				</div>
+				</AttachmentFrame>
 			{/each}
 		</div>
 	{/if}
@@ -2293,15 +2308,13 @@
 				multiple
 				hidden
 			/>
-			<button
-				type="button"
-				title="Attach images"
-				aria-label="Attach images"
-				disabled={attachments.length >= MAX_IMAGES || !!editing}
-				onclick={() => fileInput?.click()}
-				class="flex size-[46px] shrink-0 cursor-pointer items-center justify-center rounded-[10px] border border-line bg-black/70 outline-none backdrop-blur-[2px] hover:border-accent focus-visible:border-accent disabled:cursor-default disabled:opacity-40 disabled:hover:border-line"
-				><ImageIcon size={20} strokeWidth={1.8} /></button
-			>
+			<AttachMenu
+				items={attachItems}
+				{keepFocus}
+				label="Add to your message"
+				title="Add to your message"
+				buttonClass="flex size-[46px] shrink-0 cursor-pointer items-center justify-center rounded-[10px] border border-line bg-black/70 outline-none backdrop-blur-[2px] hover:border-accent focus-visible:border-accent"
+			/>
 			<div
 				class="flex min-h-[46px] min-w-0 flex-1 items-center rounded-[10px] border border-line bg-black/70 backdrop-blur-[2px] focus-within:border-accent"
 			>

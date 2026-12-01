@@ -5,6 +5,7 @@
 	import Square from '@lucide/svelte/icons/square';
 	import CloudCheck from '@lucide/svelte/icons/cloud-check';
 	import RotateCw from '@lucide/svelte/icons/rotate-cw';
+	import AttachmentFrame from './AttachmentFrame.svelte';
 	import RecordingMeter from './RecordingMeter.svelte';
 	import UploadProgress from './UploadProgress.svelte';
 	import VoiceMicError from './VoiceMicError.svelte';
@@ -36,22 +37,18 @@
 <p class="sr-only" aria-live="polite">{session.spoken}</p>
 
 {#if session.shown}
-	<div
-		class="flex min-h-[46px] items-center gap-[5px] rounded-[10px] border border-line px-[5px] select-none [-webkit-touch-callout:none]"
+	<!-- removed like every attachment: the ✕ in the corner deletes the recording -->
+	<AttachmentFrame
+		class="flex min-h-[46px] items-center gap-[5px] pr-7 pl-2.5 select-none [-webkit-touch-callout:none]"
 		role="group"
 		aria-label="Voice note"
+		label={session.reviewing ? 'Delete voice note' : 'Delete recording'}
+		{keepFocus}
+		onremove={session.binning ? undefined : () => session.discard(true)}
 	>
 		{#if session.binning}
 			<span class="bin flex items-center px-2.5 text-danger"><Trash size={20} /></span>
 		{:else if session.reviewing && note && track}
-			<button
-				type="button"
-				class="{iconButton} text-danger"
-				aria-label="Delete voice note"
-				title="Delete"
-				onmousedown={keepFocus}
-				onclick={() => session.discard(true)}><Trash size={20} /></button
-			>
 			<div class="min-w-0 flex-1 py-[5px]">
 				<VoiceNotePlayer {track} compact fill />
 			</div>
@@ -70,14 +67,6 @@
 				>
 			{/if}
 		{:else}
-			<button
-				type="button"
-				class="{iconButton} text-danger"
-				aria-label="Delete recording"
-				title="Delete"
-				onmousedown={keepFocus}
-				onclick={() => session.discard(true)}><Trash size={20} /></button
-			>
 			<RecordingMeter {recorder} />
 			{#if phase === 'paused'}
 				<span class="text-[0.85em] text-muted">Paused</span>
@@ -112,7 +101,7 @@
 				onclick={() => session.stopToReview()}><Square size={16} class="fill-current" /></button
 			>
 		{/if}
-	</div>
+	</AttachmentFrame>
 {/if}
 
 {#if session.reviewing && note?.status === 'failed' && note.error}
