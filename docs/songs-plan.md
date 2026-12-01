@@ -1,0 +1,255 @@
+# Songs and lyrics: plan
+
+Attach a song to a post, reply, quote or message (direct and group): a card with the cover, title,
+artist and album that links out to the song, an optional 30 second preview that plays in the app's
+existing audio player, and an optional lyrics excerpt the author picks ("lyric card"). Metadata
+comes from Deezer, lyrics from LRCLIB. Adding a fourth/fifth attachment type is the trigger for a
+redesign of the post composer and the chat input, which is part of this plan (section 6).
+
+## 1. What exists today (and what it means here)
+
+- **GIFs are the closest precedent** (`src/lib/server/gifs.ts`): an external catalogue, a `gif`
+  jsonb column on `posts`, `messages` and `group_messages`, validated by `parseGif`, exclusive with
+  images. KLIPY's terms forced searching from the browser; Deezer is different (no CORS on
+  `api.deezer.com`, only JSONP), so **search goes through our server**, which also keeps users' IPs
+  and queries away from Deezer.
+- **Link previews** (`linkPreviews.ts`, `previewImages.ts`) already copy a remote image into our
+  storage as `/previews/<sha256>.webp`. Song covers reuse that, so viewers never load
+  `dzcdn.net` (privacy, and the post keeps its cover if Deezer changes URLs).
+- **A global audio player exists** (`audioPlayer.svelte.ts`, `AudioHost`, `NowPlaying`, built for
+  voice notes): one track at a time, a "now playing" pill when its player scrolls away. Song
+  previews become a second kind of track in it, so a preview and a voice note never play at once.
+- **Text fallback for old clients** (`voiceFallback.ts`, `X-Client-Features`): clients that don't
+  declare `voice-notes` get the note described in `content`. Songs do the same with a `songs`
+  feature, so older mobile builds and bots show "🎵 Title — Artist <link>" instead of an empty post.
+- **The composer is already crowded**: avatar (profile picker), images, GIF, poll, paste image and
+  mic sit in one icon row, and incompatible tools are greyed out with a "voiceOnly" tooltip. The
+  chat input has images, GIF, mic and send. The mobile composer has camera, images, poll and mic.
+- **Nothing for lyrics or music exists** in the codebase today (no Deezer, Spotify, Musixmatch or
+  lyrics code).
+
+## 2. Data sources
+
+### Deezer (metadata, cover, preview)
+
+The public "simple API" needs no key or app registration for catalogue reads (new app
+registrations are closed anyway, and we don't need one: no user login, no full playback).
+
+| use         | call                                                                              | notes                                   |
+| ----------- | --------------------------------------------------------------------------------- | --------------------------------------- |
+| search      | `GET https://api.deezer.com/search?q=…`                                           | tracks, 25 per page, `index` for paging |
+| track by id | `GET https://api.deezer.com/track/:id`                                            | adds `isrc`, `release_date`, `bpm`      |
+| from a link | `deezer.com/…/track/:id`, `link.deezer.com/s/…` (short link, follow the redirect) |
+
+- **Rate limit:** ~50 requests / 5 s per IP, shared by the whole instance. Cache search results
+  (in memory, ~10 min, keyed by normalised query) and track lookups (in a table, section 3), and
+  rate limit search per user (e.g. 30/min). On a Deezer `quota` error answer 503 so clients back off.
+- **Previews:** `preview` is a 30 s MP3 on `cdnt-preview.dzcdn.net` whose URL carries a signed,
+  expiring token (`hdnea=exp=…`). **Never store it.** Clients ask our server for a fresh one when
+  the user presses play (section 4), and the server re-reads `/track/:id` (cached until shortly
+  before `exp`). Some tracks have no preview; the play button then doesn't show.
+- **Attribution:** show "Deezer" on the card (small logo or text) and link to the track on
+  deezer.com; covers and previews used unmodified. Verify Deezer's API terms in PR 1 and adjust
+  (e.g. whether copying covers is fine; if not, fall back to loading them from `dzcdn.net` like
+  KLIPY GIFs, with the CSP updated).
+- Optional, later: resolve the Deezer track to Spotify / Apple Music / YouTube links through
+  song.link (Odesli) so each viewer opens it in the app they use. Not needed for v1.
+
+### Lyrics
+
+**Deezer's API doesn't give lyrics** (only its private, logged-in app API does). Options:
+
+| source          | access                                                                        | verdict                                                |
+| --------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------ |
+| **LRCLIB**      | free, no key, open API (`lrclib.net`)                                         | **use it**: plain and time-synced lyrics, community DB |
+| Musixmatch      | licensed, but a paid commercial plan; free tier shows only part of the lyrics | too expensive / restrictive for this                   |
+| Genius          | API has no lyrics text, only scraping                                         | no                                                     |
+| user types them | always works                                                                  | fallback when LRCLIB has nothing                       |
+
+LRCLIB: `GET /api/get?track_name&artist_name&album_name&duration` (exact match, the duration from
+Deezer helps) then `GET /api/search?q=` as a fallback; send a `User-Agent` naming the app (their
+request), cache results in our table.
+
+**Copyright shapes the feature:** lyrics are copyrighted, so we never show whole songs. The author
+picks a short excerpt (max **4 lines / 300 characters**, like Spotify's lyric share), and only
+that excerpt is stored with the post. The full lyrics are only shown inside the picker, to the
+author, and never served by a public endpoint except as the picker's input (rate limited, and only
+to signed-in accounts). If LRCLIB has nothing, the author can type the lines themselves.
+
+Nice add-on for later: LRCLIB's synced lyrics give each line a timestamp, so a lyric card could
+store the excerpt's start time and the player could open the song at that point on Deezer. The
+30 s preview's offset in the song isn't known, so no karaoke-style highlighting on previews.
+
+## 3. Data model
+
+One new jsonb column `song` on `posts`, `messages` and `group_messages` (nullable, so the
+migration is backward compatible), like `gif`:
+
+```ts
+type Song = {
+	provider: 'deezer';
+	id: string; // Deezer track id
+	title: string;
+	artist: string;
+	album: string | null;
+	duration_ms: number;
+	explicit: boolean;
+	cover: string | null; // our copy, /previews/<sha256>.webp (previewImages.ts)
+	url: string; // https://www.deezer.com/track/<id>
+	isrc: string | null; // lets other clients look it up on other services
+	lyrics?: { lines: string[]; source: 'lrclib' | 'author' }; // the chosen excerpt
+};
+```
+
+Plus a cache table `songs` (`deezer_id` pk, the metadata above minus lyrics, `preview_url`,
+`preview_expires_at`, `lyrics_plain`, `lyrics_synced`, `lyrics_checked_at`, `fetched_at`), swept
+like `link_previews`. Posts keep their own snapshot so they never change after posting.
+
+**The client sends only `{ song: { id, lyrics? } }`**; the server reads the track from Deezer (via
+the cache) and builds the snapshot, so nobody can post a made-up title or cover. `lyrics.lines`
+are validated (≤ 4 non-empty lines, ≤ 300 chars total, no control chars); `source` is `lrclib`
+only when every line appears in the LRCLIB lyrics we have for that track, otherwise `author`.
+
+**Combination rules** (decided): a song goes with text; not with images, a
+GIF, a poll or a voice note (one "media" per post, like today). Text may be empty when a song is
+attached.
+
+## 4. API (`/api/v1`)
+
+| method | path                                | who                               | what                                                            |
+| ------ | ----------------------------------- | --------------------------------- | --------------------------------------------------------------- |
+| GET    | `/music/search?q=&limit=&cursor=`   | any user or bot                   | `{ items: SongResult[], next_cursor }`, 30/min per user         |
+| GET    | `/music/tracks/:id`                 | any user or bot                   | one `SongResult` (also accepts a Deezer link as `?url=`)        |
+| GET    | `/music/tracks/:id/preview`         | anyone who can see a post with it | 302 to a fresh preview URL; 404 if none                         |
+| GET    | `/music/tracks/:id/lyrics`          | accounts (not bots)               | `{ plain: string[] \| null, synced: … }` for the picker, 20/min |
+| POST   | posts, replies, messages (existing) | as today                          | new optional `song` field                                       |
+
+- `/api/v1/instance` gets `music: { provider: 'deezer', previews: bool, lyrics: bool } | null`;
+  env `MUSIC=off|on` (default on) and `LYRICS=off|on` (default on), validated in `src/env.ts`,
+  documented in `.env.example` / README.
+- Every post/message response gains `song` (null when none). Clients without `X-Client-Features:
+songs` get the fallback line appended to `content` (`voiceFallback.ts` generalised).
+- Push body fallback: `🎵 Title — Artist`. Realtime events carry the field like any other.
+- Bots may attach songs (it's metadata, no upload). The lyrics endpoint refuses bots, so bots
+  can't use us as a lyrics scraper; a bot may still send its own `lyrics.lines` (source `author`).
+- Pasting a Deezer track link into the composer offers to turn it into a song attachment; a post
+  that only contains a Deezer link could also render the song card instead of a generic link
+  preview (`linkPreviews.ts` recognises the URL).
+- Documented in `apiGuide.ts` (`/api.txt` Part 1), the README table and `botDocs.ts`.
+- CSP (`vite.config.ts`): `media-src` adds `cdnt-preview.dzcdn.net` (the 302 target). No `img-src`
+  change while covers are copied. `connect-src` unchanged: browsers only talk to our server.
+
+## 5. Display
+
+**Song card** (`SongCard.svelte`, mobile `SongCard.tsx`): info-panel style
+(`rounded-[10px] bg-black/70 p-2.5`), cover 56px `rounded-[5px]` left, title bold, artist ·
+album in `text-muted`, an `E` badge for explicit, a play/pause icon button on the cover (preview),
+a small "Deezer" link bottom right. Tapping the card (not the button) opens the track on Deezer.
+
+**Lyric card**: when the song has lyrics, the lines lead in a larger, bold quote block above a
+compact song row (cover 24px, title — artist, play). This is the "shareable" variant and the one
+the social card (`og:image`) and the share-as-PNG feature (#242) render: lyrics on the left,
+cover on the right.
+
+**Preview playback**: a new `kind: 'song'` track in `audioPlayer.svelte.ts`. Play fetches
+`/music/tracks/:id/preview` into the shared `<audio>`; the `NowPlaying` pill shows the cover,
+title and artist instead of a sender avatar; a thin progress bar over 30 s on the card. Mobile:
+the same through expo-audio, which the voice note player already uses.
+
+In chats the card sits in the bubble like a GIF; replies/quotes show "🎵 Title" in the snippet.
+
+## 6. Composer and chat input redesign
+
+Goal: room for songs now and more attachment kinds later without a growing icon row, and no
+greyed-out buttons explaining why they can't be used.
+
+### Post composer (web)
+
+```
+ ┌────────────────────────────────────────────────────────┐
+ │ (avatar▾)  What's happening?                            │   avatar = profile picker,
+ │            ───────────────────────────────────────────  │   left of the field like a post
+ │            [ attachment preview: images / GIF / poll /  │
+ │              voice / song card, one shape, ✕ to remove ] │
+ │                                                          │
+ │            [🖼] [GIF] [🎙] [＋]             ◔ 213  [Post] │
+ └────────────────────────────────────────────────────────┘
+```
+
+- **Three quick tools + "＋":** images, GIF and voice stay inline (the most used); "＋" opens the
+  attachment menu with Poll, Song, and Paste image (desktop only), and room for later kinds. On
+  mouse devices it's a popover (`rounded-[5px] border border-accent`), on touch a bottom sheet
+  with labelled rows (icon, name, one-line hint). Last used kind could be promoted inline later.
+- **Once something is attached the tools give way to it**: the toolbar hides kinds that can't be
+  combined instead of greying them out (images keep "add more" while under the limit). Removing the
+  attachment brings the tools back. Replaces the `voiceOnly` tooltip logic.
+- **One attachment preview shape**: a shared `AttachmentFrame` (border `line`, ✕ top-right,
+  `rounded-[5px]`) around images, the GIF, the poll editor, the voice recording and the song
+  card, so every kind looks and removes the same way.
+- **Profile picker moves to the avatar left of the field**, so the draft reads like the post it
+  becomes and the toolbar loses an item.
+- **Character count** as a small ring near Post (shown from 80% of the limit), not text.
+- **Song picker**: a panel in the same place as the GIF picker (search field, result rows with
+  cover, title, artist, duration, preview button), opened from "＋ → Song", or by pasting a Deezer
+  link. After choosing: "Add lyrics" on the song card opens the **lyrics picker**: the lyrics as
+  tappable lines (max 4, contiguous), live preview of the lyric card, "type them yourself" when
+  LRCLIB has nothing.
+- Docked reply composer (`ReplyDock`) gets the same tools in its compact row: "＋" only, with
+  images/GIF/voice inside the menu on narrow widths.
+
+### Chat input (web)
+
+`[＋] [ message field ……………… ] [GIF] [🎙 / ➤]`: "＋" left of the field opens images, song (and
+later more); GIF stays inline; mic turns into send when there's text (already the pattern). The
+song picker opens above the input like the GIF picker.
+
+### Mobile app (Expo)
+
+Same model: composer toolbar `camera, images, mic, ＋` with Poll and Song in a bottom sheet
+(`@gorhom/bottom-sheet` if already there, else a modal), song and lyrics pickers as full screen
+routes (`/compose/song`, `/compose/lyrics`), the chat input gets "＋". Rendering of song and lyric
+cards in `PostCard.tsx` and `ChatView.tsx` ships first so older posts look right before anyone
+can post songs from the app.
+
+The redesign ships **before** songs (PR 2), so the "＋" menu exists and songs are just a new row.
+
+## 7. Phases (PRs)
+
+1. **Server foundation**: `song` columns + `songs` table + migration, `music.ts` service (Deezer
+   client, caching, quota handling), `lyrics.ts` (LRCLIB), `/music/*` endpoints, `song` on
+   create/read of posts and messages, validation, text fallback, push body, instance config, env,
+   docs (`api.txt`, README, botDocs), seed data. CSP.
+2. **Web composer and chat input redesign** (no songs yet): "＋" menu / sheet, attachment frame,
+   avatar picker beside the field, hide-don't-grey, character ring. Pure UI, worth reviewing on its
+   own on a phone.
+3. **Web songs**: `SongCard`, lyric card, song picker, lyrics picker, "＋ → Song" in composer and
+   chat, Deezer-link paste, preview playback in the shared player + `NowPlaying`.
+4. **Mobile display**: song and lyric cards, preview playback (send `X-Client-Features: songs`).
+5. **Mobile composer redesign + pickers**: "＋" sheet, song and lyrics pickers, chat "＋".
+6. **Polish**: social card / share-as-PNG lyric card, Deezer links as song cards in link
+   previews, optional song.link "open in…" links, synced-lyric start time.
+
+## 8. Decisions (2026-12-01)
+
+1. **Combinations:** a song is exclusive with images, GIF, poll and voice; it goes with text only.
+2. **Lyrics:** max 4 lines / 300 characters; authors may type their own lines.
+3. **Covers:** copied into our storage, never hotlinked from `dzcdn.net`.
+4. **Bots:** may attach songs and send their own lyric lines (source `author`); the lyrics lookup
+   endpoint stays closed to them.
+5. **Profile song:** a pinned song on profiles (section 9). "Now listening" (Last.fm /
+   ListenBrainz) was considered and dropped for now.
+6. **Redesign:** the profile picker moves to the avatar beside the field; incompatible tools are
+   hidden, not greyed out.
+
+## 9. Profile song
+
+Any Deezer track, with an optional lyrics excerpt, chosen in profile settings with the same song
+and lyrics pickers as the composer, shown on the profile under the bio. Stored as
+`users.profile_song` (jsonb `Song`, nullable, built by the server from the track id like a post's
+song; the column ships in PR 1 with the other schema changes). Shown as a compact song card with
+the preview button; the profile hover card (`ProfileCard`) shows a one-line "🎵 Title — Artist".
+
+- API: the profile edit endpoint(s) (`/api/v1/me`, and identities' edit endpoint) accept
+  `profile_song: { id, lyrics? } | null`; profile responses gain `profile_song`. Bots may set
+  their own.
+- Phase 7: **profile song on web and mobile**: settings picker, profile and hover card display.
