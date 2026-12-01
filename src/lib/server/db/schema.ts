@@ -730,9 +730,10 @@ export const link_previews = pgTable(
 	]
 );
 
-// Tracks looked up on Deezer, and the lyrics LRCLIB had for them (src/lib/server/music.ts, lyrics.ts).
-// A cache only: posts keep their own snapshot of the song. Refreshed after a week, and a row
-// nobody asked for in 30 days is deleted (its cover stays, posts may use it).
+// UNUSED since the move to an in-memory track cache (music.ts): the code no longer reads or writes
+// this table, because Deezer's terms forbid keeping a database of its content. It stays only so the
+// previous release (which still uses it during a blue-green deploy) keeps working; drop it, with
+// song_lyrics taking over the lyrics, in a later release.
 export const songs = pgTable(
 	'songs',
 	{
@@ -759,6 +760,17 @@ export const songs = pgTable(
 	},
 	(t) => [index('songs_fetched_at').on(t.fetched_at)]
 );
+
+// The lyrics LRCLIB had for a track, by Deezer track id (src/lib/server/lyrics.ts). They come from
+// LRCLIB, not Deezer, so they may be kept: only read to pick an excerpt and to check one against.
+// Both texts are null when LRCLIB has none (checked_at says we asked). Refreshed after a month
+// (a day when it had none), and a row not refreshed in two months is deleted.
+export const song_lyrics = pgTable('song_lyrics', {
+	deezer_id: bigint('deezer_id', { mode: 'number' }).primaryKey(),
+	plain: text('plain'),
+	synced: text('synced'),
+	checked_at: timestamptz('checked_at').notNull().defaultNow()
+});
 
 // Posts and profiles people reported to the staff. The post's text is copied when it is reported,
 // so the report still shows what was said once the post is deleted (post_id becomes null).

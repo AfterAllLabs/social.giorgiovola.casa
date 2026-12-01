@@ -6,8 +6,8 @@ const SEARCHES_PER_MINUTE = 30;
 
 /**
  * Searches Deezer's catalogue for tracks: `?q=` (up to 100 characters), `?limit=` (1 to 50, 20 by
- * default) and `?cursor=`. Covers are copied to this server on the way, so a first search for
- * something new takes a moment.
+ * default) and `?cursor=`. Covers are URLs on Deezer's image CDN, which the client
+ * loads itself.
  */
 export const GET: RequestHandler = v1(({ locals, url }) => {
 	const user = requireUser(locals);

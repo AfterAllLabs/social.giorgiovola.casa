@@ -14,6 +14,7 @@
 		toggle
 	} from '#lib/audioPlayer.svelte.js';
 	import { songLabel } from '#lib/mediaPreview.js';
+	import { coverSrc } from '#lib/songs.js';
 	import type { Song } from '#lib/types.js';
 
 	// a song attached to a post or message: the cover, title, artist and album, a play button for
@@ -45,6 +46,7 @@
 		class: className = ''
 	}: Props = $props();
 
+	const cover = $derived(coverSrc(song.cover));
 	const lyrics = $derived(song.lyrics?.lines.length ? song.lyrics.lines : null);
 	const previews = $derived(
 		(page.data.music?.previews ?? false) && hasPreview && !noPreview(song)
@@ -129,11 +131,12 @@
 		{/if}
 		<div class="flex items-center gap-2.5">
 			{#if lyrics}
-				{#if song.cover}
+				{#if cover}
 					<img
 						class="size-6 shrink-0 rounded-[5px] object-cover"
-						src={song.cover}
+						src={cover}
 						alt=""
+						referrerpolicy="no-referrer"
 						width="24"
 						height="24"
 						loading="lazy"
@@ -163,11 +166,12 @@
 				{/if}
 			{:else}
 				<div class="relative size-14 shrink-0">
-					{#if song.cover}
+					{#if cover}
 						<img
 							class="size-14 rounded-[5px] object-cover"
-							src={song.cover}
+							src={cover}
 							alt=""
+							referrerpolicy="no-referrer"
 							width="56"
 							height="56"
 							loading="lazy"

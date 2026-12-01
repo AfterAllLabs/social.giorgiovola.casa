@@ -20,7 +20,7 @@ export const GET: RequestHandler = v1(async ({ locals, params }) => {
 		60_000,
 		'You are loading lyrics too fast'
 	);
-	const row = await getTrack(id);
-	if (!row) fail(404, 'Song not found');
-	return lyricsOf(row);
+	const track = await getTrack(id);
+	if (!track) fail(404, 'Song not found');
+	return lyricsOf(track);
 });
