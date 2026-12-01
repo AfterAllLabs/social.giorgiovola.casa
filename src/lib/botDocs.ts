@@ -799,7 +799,8 @@ export const v1Groups: V1Group[] = [
 				method: 'GET',
 				path: '/api/v1/posts/:id/image',
 				auth: 'public',
-				summary: 'shareable PNG card of the post with the SGC logo and branding (`image/png`)'
+				summary:
+					'shareable PNG card of the post with the SGC logo and branding (`image/png`), songs and lyric cards included'
 			},
 			{
 				method: 'GET',
@@ -1209,7 +1210,7 @@ export const v1Groups: V1Group[] = [
 				path: '/api/v1/music/tracks/resolve',
 				auth: 'signed in',
 				summary:
-					'`?url=` the track a deezer.com or link.deezer.com link points to; 404 for any other link'
+					'`?url=` the track a deezer.com or link.deezer.com link points to; 404 for any other link. Deezer track links in posts and messages also come back as `link_song` instead of `link_preview`'
 			},
 			{
 				method: 'GET',

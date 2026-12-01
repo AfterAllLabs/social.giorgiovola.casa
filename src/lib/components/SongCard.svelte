@@ -210,8 +210,15 @@
 				</div>
 			{/if}
 		</div>
-		<p class="-mt-[5px] flex justify-end text-[0.75em] text-muted">
+		<p class="-mt-[5px] flex justify-end gap-2.5 text-[0.75em] text-muted">
 			{#if link}
+				<a
+					class="relative z-1 text-muted"
+					href="https://song.link/d/{encodeURIComponent(song.id)}"
+					target="_blank"
+					rel="noopener noreferrer"
+					aria-label="Open {song.title} in another music app">Open in…</a
+				>
 				<a
 					class="relative z-1 text-muted"
 					href={song.url}

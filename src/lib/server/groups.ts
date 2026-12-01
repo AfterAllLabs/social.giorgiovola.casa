@@ -14,6 +14,7 @@ import type {
 import { messagePreview } from '#lib/mediaPreview.js';
 import { groupEventText } from '#lib/groupEvents.js';
 import { linkedPosts } from './linkedPosts.js';
+import { linkedSongs } from './linkedSongs.js';
 import { filesOf, type StoredImage } from './images.js';
 import { EDIT_INTERVAL, editable } from '#lib/messageEdits.js';
 import { messageFallback, songFallback, stripFallback } from './voiceFallback.js';
@@ -385,8 +386,9 @@ type MessageRow = Awaited<ReturnType<typeof selectMessages>>[number];
 
 async function toGroupMessages(rows: MessageRow[]): Promise<GroupMessage[]> {
 	// events carry a group name as content, not something to link
-	const [linked, extras] = await Promise.all([
+	const [linked, songs, extras] = await Promise.all([
 		linkedPosts(rows.map((r) => (r.kind === 'message' ? r.content : ''))),
+		linkedSongs(rows.map((r) => (r.kind === 'message' && !r.song ? r.content : ''))),
 		withRepliesAndReactions('group', rows)
 	]);
 	return rows.map((r, i) => ({
@@ -407,6 +409,7 @@ async function toGroupMessages(rows: MessageRow[]): Promise<GroupMessage[]> {
 		created_at: r.created_at,
 		edited_at: r.edited_at,
 		linked_post: linked[i],
+		link_song: songs[i],
 		reply_to: extras[i].reply_to,
 		reactions: extras[i].reactions
 	}));

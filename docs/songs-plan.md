@@ -231,8 +231,9 @@ The redesign ships **before** songs (PR 2), so the "＋" menu exists and songs a
    chat, Deezer-link paste, preview playback in the shared player + `NowPlaying`.
 4. **Mobile display**: song and lyric cards, preview playback (send `X-Client-Features: songs`).
 5. **Mobile composer redesign + pickers**: "＋" sheet, song and lyrics pickers, chat "＋".
-6. **Polish**: social card / share-as-PNG lyric card, Deezer links as song cards in link
-   previews, optional song.link "open in…" links, synced-lyric start time.
+6. **Polish** (implemented): social card / share-as-PNG song and lyric cards, Deezer links as song
+   cards in link previews (`link_song`), "Open in…" links via `song.link` on song cards (synced-lyric
+   start time left out).
 
 ## 8. Decisions (2026-12-01)
 

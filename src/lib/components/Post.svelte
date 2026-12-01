@@ -130,6 +130,8 @@
 	let quote = $derived(post.quote ?? null);
 	// a post on this instance linked in the content, embedded like a quote
 	let linkedPost = $derived(post.linked_post ?? null);
+	// the attached song, or the Deezer track the text links to (shown instead of a link preview)
+	let song = $derived(post.song ?? (post.poll ? null : post.link_song ?? null));
 	let repliesCount = $derived(post.replies_count);
 	// the parent's likes decide whether this reply ratios it
 	let parentLikes = $derived(post.reply_to?.likes ?? 0);
@@ -959,15 +961,16 @@
 						<!-- like a photo: in a list it opens the post, the open post plays and pauses it -->
 						<GifMedia gif={post.gif} toggleable={isPostOpen} />
 					{/if}
-					{#if post.song}
-						<!-- the card opens the song on Deezer, its button plays the preview in place -->
-						<SongCard song={post.song} href={`/@${post.user.username}/${post.id}`} />
+					{#if song}
+						<!-- the card opens the song on Deezer, its button plays the preview in place. A Deezer
+							link in the text is the song too, instead of a link preview -->
+						<SongCard {song} href={`/@${post.user.username}/${post.id}`} />
 					{/if}
 					{#if quote}
 						<QuoteCard {quote} />
 					{:else if linkedPost}
 						<QuoteCard quote={linkedPost} />
-					{:else if post.link_preview && !post.poll && !post.song}
+					{:else if post.link_preview && !post.poll && !song}
 						<LinkPreviewCard
 							preview={post.link_preview}
 							showImage={gallery.length === 0 && !post.gif}

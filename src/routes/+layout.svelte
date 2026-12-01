@@ -85,6 +85,23 @@
 			? '[image]'
 			: '');
 
+	// what link unfurlers show under the title: the text, and the song under it when the post has
+	// one (its own, or the Deezer track its text links to)
+	const postDescription = (post: {
+		content: string;
+		images?: string[];
+		audio?: VoiceNote | null;
+		song?: Song | null;
+		link_song?: Song | null;
+	}) => {
+		const song = post.song ?? post.link_song;
+		return song && post.content ? `${post.content}\n${songLabel(song)}` : postText(post);
+	};
+	// a profile's bio, and the song pinned to it
+	const profileDescription = (user: { username: string }, bio: string, song: Song | null) =>
+		[bio, song ? songLabel(song) : ''].filter(Boolean).join('\n') ||
+		`Follow @${user.username} on social.giorgiovola.casa`;
+
 	// adapter-node no longer rewrites the request URL to the public origin (SvelteKit 3 dropped
 	// ORIGIN), so build absolute share URLs from PUBLIC_URL like the canonical link does
 	const publicUrl = () => `${PUBLIC_URL || page.url.origin}${page.url.pathname}${page.url.search}`;
@@ -255,7 +272,7 @@
 		<!-- Primary Meta Tags -->
 		<title>{`${page.data.post.user.name} : "${postText(page.data.post)}"`}</title>
 		<meta name="title" content={`${page.data.post.user.name} on social.giorgiovola.casa`} />
-		<meta name="description" content={postText(page.data.post)} />
+		<meta name="description" content={postDescription(page.data.post)} />
 
 		<!-- Open Graph / Facebook -->
 		<meta property="og:type" content="article" />
@@ -264,7 +281,7 @@
 			property="og:title"
 			content={`${page.data.post.user.name} : "${postText(page.data.post)}"`}
 		/>
-		<meta property="og:description" content={postText(page.data.post)} />
+		<meta property="og:description" content={postDescription(page.data.post)} />
 		<meta property="og:image" content={socialCard()} />
 		<meta property="og:image:type" content="image/png" />
 		<meta property="og:image:width" content="1200" />
@@ -290,7 +307,7 @@
 			property="twitter:title"
 			content={`${page.data.post.user.name} on social.giorgiovola.casa`}
 		/>
-		<meta property="twitter:description" content={postText(page.data.post)} />
+		<meta property="twitter:description" content={postDescription(page.data.post)} />
 		<meta property="twitter:image" content={socialCard()} />
 	{:else if page.route.id === '/@[username]' && !page.error}
 		<!-- Primary Meta Tags -->
@@ -301,7 +318,7 @@
 		/>
 		<meta
 			name="description"
-			content={page.data.bio || `Follow @${page.data.user.username} on social.giorgiovola.casa`}
+			content={profileDescription(page.data.user, page.data.bio, page.data.song)}
 		/>
 
 		<!-- Open Graph / Facebook -->
@@ -313,7 +330,7 @@
 		/>
 		<meta
 			property="og:description"
-			content={page.data.bio || `Follow @${page.data.user.username} on social.giorgiovola.casa`}
+			content={profileDescription(page.data.user, page.data.bio, page.data.song)}
 		/>
 		<meta property="og:image" content={socialCard()} />
 		<meta property="og:image:type" content="image/png" />
@@ -330,7 +347,7 @@
 		/>
 		<meta
 			property="twitter:description"
-			content={page.data.bio || `Follow @${page.data.user.username} on social.giorgiovola.casa`}
+			content={profileDescription(page.data.user, page.data.bio, page.data.song)}
 		/>
 		<meta property="twitter:image" content={socialCard()} />
 	{:else}

@@ -214,6 +214,7 @@ Post:
     "quote": <QuotedPost> | { "deleted": true } | null,   // this post quotes another one
     "linked_post": <QuotedPost> | null,   // first post of ${origin} linked in the text
     "link_preview": <LinkPreview> | null, // first link to another site in the text
+    "link_song": <Song> | null,           // first external link when it is a Deezer track and "song" is null
     "poll": <Poll> | null,
     "replies_count": 2,
     "reply_to": { "id": 120, "username": "…", "likes": 4 } | null,
@@ -387,13 +388,14 @@ Message (direct message):
                   "audio_ms": 42000 | null,       // its voice note's length, if any
                   "song": { "title", "artist" } | null } | null,   // its song, if any
     "reactions": [ { "emoji", "username", "name", "avatar" } ],
-    "linked_post": <QuotedPost> | null }
+    "linked_post": <QuotedPost> | null,
+    "link_song": <Song> | null }          // first external link when it is a Deezer track and "song" is null
 
 GroupMessage (message or event of a group chat):
   { "id", "group_id", "kind": "message" | "created" | "added" | "removed" | "left" |
     "renamed" | "owner", "sender": User, "target": User | null, "content", "images", "image_sizes",
     "gif", "audio", "song" (like Message; no "audio_played_at": groups have no listened receipts),
-    "created_at", "edited_at", "reply_to", "reactions", "linked_post" }
+    "created_at", "edited_at", "reply_to", "reactions", "linked_post", "link_song" }
   Anything but "message" is an event line ("Alice added Bob"): never unread, can't be
   replied or reacted to. "target" is who was added or removed; for "created" and
   "renamed" the content is the group's name.
@@ -694,9 +696,10 @@ POST /posts                                                    signed in, not mu
 GET /posts/:id                                                 public
 GET /posts/:id/image                                           public
   A shareable PNG card of the post with the SGC logo and branding (Content-Type image/png,
-  1200px wide, height fitted to the post, Cache-Control public/private max-age=3600). Rate
-  limited on cache misses (30 a minute per IP, 429; 503 when the render queue is full). 404
-  when the post doesn't exist.
+  1200px wide, height fitted to the post, Cache-Control public/private max-age=3600). Renders
+  attached songs, lyric cards and Deezer link cards (link_song) too, fetching the cover from
+  Deezer's CDN in memory only. Rate limited on cache misses (30 a minute per IP, 429; 503 when
+  the render queue is full). 404 when the post doesn't exist.
 PATCH /posts/:id   { "content" }                                author, not muted
   Edits the text (images and poll stay), with the same line break rules as POST /posts.
   Sets "edited_at", re-reads hashtags, and notifies profiles it newly @mentions (see
@@ -1156,6 +1159,13 @@ GET /music/tracks/:id/lyrics                                   signed in as a pe
 Playing: use GET /music/tracks/:id/preview with the id of the Song as the source of an audio
 player, and credit Deezer on the card ("Deezer", linking to the Song's "url"). Previews are
 30 seconds long; there is no full playback.
+
+Deezer track links in posts and messages: when a post or message has no attached "song" and the
+first external link in "content" is a Deezer track (deezer.com/…/track/<id> or
+link.deezer.com/s/…), "link_song" is filled with its <Song> (and "link_preview" stays null,
+the linked page isn't downloaded). Show "link_song" as a song card instead of a link preview
+(except on posts with a poll). Nothing extra is stored: the lookup uses the server's in-memory
+track cache and returns null if Deezer is off, unreachable or doesn't answer in time (1.5 s).
 
 ### Reports
 

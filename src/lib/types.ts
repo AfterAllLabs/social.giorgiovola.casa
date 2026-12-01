@@ -223,6 +223,8 @@ export type Post = {
 	linked_post?: QuotedPost | null;
 	/** the preview of the first external link in the content, null when there's none (yet) */
 	link_preview?: LinkPreview | null;
+	/** the song of the first external link when it is a Deezer track and the post has no song */
+	link_song?: Song | null;
 	/** a poll attached to the post, null when it has none */
 	poll: Poll | null;
 	replies_count: number;
@@ -332,6 +334,8 @@ export type ChatMessage = {
 	edited_at: Date | null;
 	/** the first post on this instance linked in the content, shown like a quote */
 	linked_post: QuotedPost | null;
+	/** the song of the Deezer track the text links to first, when the message has no song */
+	link_song?: Song | null;
 	/** the message this one answers, null when it isn't a reply or that message was deleted */
 	reply_to: MessageReplyTo | null;
 	/** oldest first, one per profile */
@@ -402,6 +406,8 @@ export type GroupMessage = {
 	edited_at: Date | null;
 	/** the first post on this instance linked in the content, shown like a quote */
 	linked_post: QuotedPost | null;
+	/** the song of the Deezer track the text links to first, when the message has no song */
+	link_song?: Song | null;
 	/** the message this one answers, null when it isn't a reply or that message was deleted */
 	reply_to: MessageReplyTo | null;
 	/** oldest first, one per profile */
