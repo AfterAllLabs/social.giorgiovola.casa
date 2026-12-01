@@ -1,6 +1,6 @@
 import { File, Paths } from 'expo-file-system';
 import type { Picked } from '@/components/attachments';
-import type { Gif } from './types';
+import type { Gif, Song } from './types';
 import { deleteRecording, isUploading, type LocalVoice } from './voiceUpload';
 
 /**
@@ -21,6 +21,8 @@ export type ComposerDraft = {
 	poll: { options: string[]; minutes: number } | null;
 	/** a recorded voice note (its text is the caption) */
 	voice?: LocalVoice | null;
+	/** an attached song */
+	song?: Song | null;
 	/** why the post this draft was sent as didn't go out */
 	error?: string | null;
 	/** the other profile of the account it is written as ("Posting as"); null: the profile in use */
@@ -76,7 +78,7 @@ function write() {
 }
 
 export const isEmptyDraft = (d: ComposerDraft) =>
-	!d.content.trim() && d.images.length === 0 && !d.gif && !d.poll && !d.voice;
+	!d.content.trim() && d.images.length === 0 && !d.gif && !d.poll && !d.voice && !d.song;
 
 const voiceThere = (voice: LocalVoice | null | undefined) => {
 	if (!voice) return null;
@@ -127,6 +129,7 @@ export async function saveDraft(owner: DraftOwner, composer: string, draft: Comp
 						upload: draft.voice.upload ?? null
 				  }
 				: null,
+			song: draft.song ?? null,
 			error: draft.error ?? null,
 			as: draft.as ?? null,
 			savedAt

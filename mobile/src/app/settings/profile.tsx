@@ -1,11 +1,15 @@
 import { Stack } from 'expo-router/stack';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, ScrollView, View } from 'react-native';
 import { pickAvatar } from '@/components/attachments';
 import { toast } from '@/components/overlays';
+import { ProfileSongField } from '@/components/ProfileSongField';
 import { Avatar, Button, ErrorBanner, Field, Hint, Section } from '@/components/ui';
 import { api, errorMessage, imageBody } from '@/lib/api';
+import { emit } from '@/lib/bus';
 import { useSession } from '@/lib/session';
+import { profileSongChange } from '@/lib/songs';
+import type { Song } from '@/lib/types';
 
 /** PATCH /me and the profile picture, for the profile in use. */
 export default function ProfileSettings() {
@@ -18,6 +22,9 @@ export default function ProfileSettings() {
 		website: me?.user.website ?? '',
 		email: me?.user.email ?? ''
 	});
+	const [song, setSong] = useState<(Song & { has_preview?: boolean }) | null>(
+		me?.user.profile_song ?? null
+	);
 	const [password, setPassword] = useState('');
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
@@ -25,12 +32,19 @@ export default function ProfileSettings() {
 	const set = (key: keyof typeof form) => (value: string) =>
 		setForm((f) => ({ ...f, [key]: value }));
 
+	const username = me?.user.username;
+	useEffect(() => {
+		if (!me) return;
+		setSong(me.user.profile_song ?? null);
+	}, [username]);
+
 	if (!me) return null;
 	// identities and bots have no email
 	const hasEmail = me.user.email !== null;
 	const emailChanged = hasEmail && form.email.trim() !== me.user.email;
 
 	async function save() {
+		if (!me) return;
 		setBusy(true);
 		setError(null);
 		try {
@@ -41,10 +55,12 @@ export default function ProfileSettings() {
 					username: form.username,
 					bio: form.bio,
 					website: form.website,
+					...profileSongChange(song, me.user.profile_song),
 					...(emailChanged ? { email: form.email.trim(), current_password: password } : {})
 				}
 			});
 			await reloadMe();
+			emit('profile_changed');
 			setPassword('');
 			toast('Profile saved');
 		} catch (e) {
@@ -132,6 +148,7 @@ export default function ProfileSettings() {
 						autoCorrect={false}
 						maxLength={limits.website}
 					/>
+					<ProfileSongField song={song} onChange={setSong} disabled={busy} />
 					{hasEmail ? (
 						<Field
 							label="Email"

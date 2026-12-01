@@ -58,6 +58,9 @@ export type Song = {
 	lyrics?: SongLyrics;
 };
 
+/** a track from GET /music/search or /music/tracks/…: a Song plus whether it has a preview */
+export type SongResult = Song & { has_preview: boolean };
+
 export type QuotedPost = {
 	id: number;
 	user: User;
@@ -145,6 +148,8 @@ export type Profile = User & {
 	self: boolean;
 	followedBy: FollowedBy;
 	pinned_post_id: number | null;
+	/** the song pinned to the profile; null or missing when there is none */
+	profile_song?: Song | null;
 	blocked: boolean;
 	blocks_you: boolean;
 	moderation: Moderation | null;
@@ -191,6 +196,8 @@ export type Me = {
 		email: string | null;
 		bot: boolean;
 		identity: boolean;
+		/** the song pinned to the profile; null or missing when there is none */
+		profile_song?: Song | null;
 		created_at: string;
 	};
 	account: { id: number; username: string } | null;
@@ -366,6 +373,8 @@ export type Bot = User & {
 	id: number;
 	bio: string;
 	website: string;
+	/** the song pinned to the profile; null or missing when there is none */
+	profile_song?: Song | null;
 	created_at: string;
 	last_used_at: string | null;
 };

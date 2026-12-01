@@ -5,10 +5,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { KeyboardAvoidingView, ScrollView, View } from 'react-native';
 import { pickAvatar } from '@/components/attachments';
 import { ask, confirm, showMenu, toast } from '@/components/overlays';
+import { SongLine } from '@/components/SongCard';
 import { Avatar, Button, ErrorBanner, Field, Hint, Notice, Section, Txt } from '@/components/ui';
 import { api, errorMessage, imageBody } from '@/lib/api';
 import { shortDate } from '@/lib/format';
 import { useSession } from '@/lib/session';
+import { chooseLyrics, chooseSong } from '@/lib/songPicker';
+import { songBody, withLyrics } from '@/lib/songs';
 import { colors } from '@/lib/theme';
 import type { Bot } from '@/lib/types';
 
@@ -100,6 +103,53 @@ export default function DeveloperSettings() {
 			{ label: 'Edit username', onPress: () => editBot(bot, 'username') },
 			{ label: 'Edit bio', onPress: () => editBot(bot, 'bio') },
 			{ label: 'Edit website', onPress: () => editBot(bot, 'website') },
+			!!instance?.music && {
+				label: bot.profile_song ? 'Change profile song' : 'Set profile song',
+				onPress: async () => {
+					const picked = await chooseSong();
+					if (picked)
+						run(
+							() =>
+								api(`me/bots/${bot.username}`, {
+									method: 'PATCH',
+									body: { profile_song: songBody(picked) }
+								}),
+							'Saved'
+						);
+				}
+			},
+			!!instance?.music &&
+				!!bot.profile_song && {
+					label: bot.profile_song.lyrics ? 'Edit profile song lyrics' : 'Add profile song lyrics',
+					onPress: async () => {
+						const current = bot.profile_song;
+						if (!current) return;
+						const lines = await chooseLyrics(current);
+						if (lines !== undefined)
+							run(
+								() =>
+									api(`me/bots/${bot.username}`, {
+										method: 'PATCH',
+										body: { profile_song: songBody(withLyrics(current, lines)) }
+									}),
+								'Saved'
+							);
+					}
+				},
+			!!instance?.music &&
+				!!bot.profile_song && {
+					label: 'Remove profile song',
+					danger: true,
+					onPress: () =>
+						run(
+							() =>
+								api(`me/bots/${bot.username}`, {
+									method: 'PATCH',
+									body: { profile_song: null }
+								}),
+							'Profile song removed'
+						)
+				},
 			{
 				label: 'Change picture',
 				onPress: async () => {
@@ -263,6 +313,9 @@ export default function DeveloperSettings() {
 									@{bot.username} ·{' '}
 									{bot.last_used_at ? `used ${shortDate(bot.last_used_at)}` : 'never used'}
 								</Txt>
+								{instance?.music && bot.profile_song ? (
+									<SongLine song={bot.profile_song} size={12} />
+								) : null}
 							</View>
 							<Button size="sm" label="Manage" onPress={() => botMenu(bot)} />
 						</View>

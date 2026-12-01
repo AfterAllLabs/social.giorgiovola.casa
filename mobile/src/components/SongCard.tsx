@@ -96,7 +96,7 @@ type Where = {
 };
 
 /** Everything a card needs of the player: whether it plays, how far, and what its button does. */
-function useSongPlayback(song: Song, where: Where) {
+export function useSongPlayback(song: Song, where: Where, hasPreview = true) {
 	const key = songKey(song);
 	const { instance } = useSession();
 	const active = useVoice((s) => isCurrent(s, key));
@@ -105,7 +105,7 @@ function useSongPlayback(song: Song, where: Where) {
 	const failed = useVoice((s) => isCurrent(s, key) && !!s.error);
 	// a track the server has no preview of shows no button, and neither does a server without
 	const noPreview = useVoice((s) => s.noPreview.has(key));
-	const canPlay = !noPreview && !(instance && !instance.music?.previews);
+	const canPlay = hasPreview && !noPreview && !(instance && !instance.music?.previews);
 	const onPlay = () => {
 		if (!playing && !loading) Haptics.selectionAsync().catch(() => {});
 		const track: SongTrack = {
@@ -147,7 +147,7 @@ function PreviewProgress({ song, playing }: { song: Song; playing: boolean }) {
 }
 
 /** the play / pause / loading icon of a preview button */
-function PlayIcon({
+export function PlayIcon({
 	playing,
 	loading,
 	size,
@@ -166,7 +166,7 @@ function PlayIcon({
 	);
 }
 
-function ExplicitBadge() {
+export function ExplicitBadge() {
 	return (
 		<View
 			accessibilityLabel="Explicit"
@@ -196,6 +196,12 @@ const panel = {
 
 type Props = Where & {
 	song: Song;
+	/** false in a composer (the card is a preview there): tapping it opens nothing */
+	link?: boolean;
+	/** a track from search that has no preview: no play button */
+	hasPreview?: boolean;
+	/** without its own frame, inside an AttachmentFrame (the composer) */
+	bare?: boolean;
 	/** a chat bubble's long press (its menu), which the card would otherwise take */
 	onLongPress?: () => void;
 };
@@ -204,21 +210,35 @@ type Props = Where & {
  * A song: its cover (play / pause on it, when there's a preview), title, artist and album. With
  * lyrics it is a lyric card. Tapping it opens the track on Deezer, in its app if installed.
  */
-export const SongCard = memo(function SongCard({ song, onLongPress, ...where }: Props) {
-	const { active, playing, loading, failed, canPlay, onPlay } = useSongPlayback(song, where);
+export const SongCard = memo(function SongCard({
+	song,
+	onLongPress,
+	link = true,
+	hasPreview = true,
+	bare = false,
+	...where
+}: Props) {
+	const { active, playing, loading, failed, canPlay, onPlay } = useSongPlayback(
+		song,
+		where,
+		hasPreview
+	);
 	const label = `${song.title} by ${song.artist}`;
 	const lines = song.lyrics?.lines.filter((line) => line.trim());
 
 	if (lines?.length)
 		return (
 			<Pressable
-				accessibilityRole="link"
+				accessibilityRole={link ? 'link' : undefined}
 				accessibilityLabel={`${label}. Lyrics: ${lines.join(', ')}`}
-				accessibilityHint="Opens the song on Deezer"
-				onPress={() => open(song.url)}
+				accessibilityHint={link ? 'Opens the song on Deezer' : undefined}
+				onPress={link ? () => open(song.url) : undefined}
 				onLongPress={onLongPress}
 				delayLongPress={450}
-				style={({ pressed }) => [panel, { padding: 12, gap: 10, opacity: pressed ? 0.8 : 1 }]}
+				style={({ pressed }) => [
+					bare ? { overflow: 'hidden' } : panel,
+					{ padding: bare ? 0 : 12, gap: 10, opacity: link && pressed ? 0.8 : 1 }
+				]}
 			>
 				<View style={{ borderLeftWidth: 2, borderLeftColor: colors.accent, paddingLeft: 10 }}>
 					{lines.map((line, index) => (
@@ -273,20 +293,20 @@ export const SongCard = memo(function SongCard({ song, onLongPress, ...where }: 
 
 	return (
 		<Pressable
-			accessibilityRole="link"
+			accessibilityRole={link ? 'link' : undefined}
 			accessibilityLabel={label}
-			accessibilityHint="Opens the song on Deezer"
-			onPress={() => open(song.url)}
+			accessibilityHint={link ? 'Opens the song on Deezer' : undefined}
+			onPress={link ? () => open(song.url) : undefined}
 			onLongPress={onLongPress}
 			delayLongPress={450}
 			style={({ pressed }) => [
-				panel,
+				bare ? { overflow: 'hidden' } : panel,
 				{
-					height: SONG_CARD_HEIGHT,
-					padding: 10,
+					height: bare ? COVER : SONG_CARD_HEIGHT,
+					padding: bare ? 0 : 10,
 					flexDirection: 'row',
 					gap: 10,
-					opacity: pressed ? 0.8 : 1
+					opacity: link && pressed ? 0.8 : 1
 				}
 			]}
 		>

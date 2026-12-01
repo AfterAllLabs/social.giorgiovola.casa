@@ -1,4 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
+import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, useFocusEffect, usePreventRemove } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
@@ -6,14 +7,16 @@ import { Stack } from 'expo-router/stack';
 import {
 	BellOff,
 	Camera,
+	Copy,
 	Ellipsis,
 	ImagePlus,
+	Music,
 	Pencil,
+	Plus,
 	Reply,
 	SendHorizontal,
 	Trash2,
-	X,
-	Copy
+	X
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
@@ -33,6 +36,8 @@ import { clearDraft, listDrafts, loadDraft, saveDraft, type DraftOwner } from '@
 import { clock, dayLabel, groupEventText, sameDay, songLabel, voicePreview } from '@/lib/format';
 import { useVoiceRecorder } from '@/lib/recorder';
 import { useSession } from '@/lib/session';
+import { chooseLyrics, chooseSong } from '@/lib/songPicker';
+import { addedDeezerLink, songBody, withLyrics } from '@/lib/songs';
 import { colors, fonts } from '@/lib/theme';
 import type {
 	AudioUpload,
@@ -42,6 +47,7 @@ import type {
 	GroupMessageKind,
 	Message,
 	Reaction,
+	Song,
 	User
 } from '@/lib/types';
 import { play, wasHeard, type TrackInfo } from '@/lib/voicePlayer';
@@ -55,6 +61,8 @@ import {
 	type LocalVoice,
 	type Uploader
 } from '@/lib/voiceUpload';
+import { AttachmentFrame } from './AttachmentFrame';
+import { AttachSheet, type AttachItem } from './AttachSheet';
 import {
 	AttachmentStrip,
 	PasteImageButton,
@@ -67,11 +75,12 @@ import { GifPicker } from './GifPicker';
 import { MentionSuggestions, useMentionSuggestions } from './mentions';
 import { GifMedia, ImageGrid, QuoteCard } from './media';
 import { SongCard } from './SongCard';
+import { SongLinkOffer } from './SongLinkOffer';
 import { MessageGestures } from './MessageGestures';
 import { confirm, showMenu, toast, type MenuAnchor } from './overlays';
 import { RichText } from './RichText';
 import { UploadProgress } from './UploadProgress';
-import { Avatar, ErrorBanner, IconButton, Loading, Notice, Txt } from './ui';
+import { Avatar, Button, ErrorBanner, IconButton, Loading, Notice, Txt } from './ui';
 import { NowPlayingBar, VoiceNotePlayer } from './voice';
 import { ChatVoiceInput, PendingVoice } from './VoiceRecorder';
 
@@ -117,6 +126,7 @@ type Pending = {
 	text: string;
 	images: Picked[];
 	gif: { gif: Gif; sent: () => void } | null;
+	song?: Song | null;
 	replyTo: Msg | null;
 	/** share of each image uploaded, 0 to 1; 2 once done */
 	progress: number[];
@@ -164,6 +174,9 @@ export function ChatView(props: Props) {
 	const [cursor, setCursor] = useState(0);
 	const [images, setImages] = useState<Picked[]>([]);
 	const [gif, setGif] = useState<{ gif: Gif; sent: () => void } | null>(null);
+	const [song, setSong] = useState<(Song & { has_preview?: boolean }) | null>(null);
+	const [songLink, setSongLink] = useState<string | null>(null);
+	const [attachOpen, setAttachOpen] = useState(false);
 	const [picking, setPicking] = useState(false);
 	const [replyTo, setReplyTo] = useState<Msg | null>(null);
 	const bubbles = useRef(new Map<number, ComponentRef<typeof View>>());
@@ -196,6 +209,8 @@ export function ChatView(props: Props) {
 	const clipboard = useClipboardImage();
 	const gifRef = useRef(gif);
 	gifRef.current = gif;
+	const songRef = useRef(song);
+	songRef.current = song;
 	const [typing, setTyping] = useState<{ name: string; recording: boolean } | null>(null);
 	const typingTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const lastTyping = useRef(0);
@@ -323,7 +338,11 @@ export function ChatView(props: Props) {
 		// bubble (the oldest one with that text, they go out in order) right away
 		if (message.sender.username === myName && message.kind === 'message') {
 			const draft = pendingRef.current.find(
-				(p) => !p.failed && !!p.voice === !!message.audio && p.text === message.content.trim()
+				(p) =>
+					!p.failed &&
+					!!p.voice === !!message.audio &&
+					!!p.song === !!message.song &&
+					p.text === message.content.trim()
 			);
 			if (draft) {
 				pendingRef.current = pendingRef.current.filter((p) => p !== draft);
@@ -404,7 +423,19 @@ export function ChatView(props: Props) {
 	);
 	useEffect(() => () => clearTimeout(typingTimer.current), []);
 
+	const maxImages = instance?.limits.messageImages ?? 5;
+	const canImages = !editing && !gif && !song && images.length < maxImages;
+	const canSong = !!instance?.music && !editing && !song && images.length === 0 && !gif;
+
+	useEffect(() => {
+		if (songLink && (!text.includes(songLink) || !canSong)) setSongLink(null);
+	}, [songLink, text, canSong]);
+
 	function onChangeText(value: string) {
+		if (canSong) {
+			const added = addedDeezerLink(text, value);
+			if (added) setSongLink(added);
+		}
 		setText(value);
 		if (value && !editing && Date.now() - lastTyping.current > 3500) {
 			lastTyping.current = Date.now();
@@ -434,13 +465,14 @@ export function ChatView(props: Props) {
 	function send() {
 		if (editing) return saveEdit(editing);
 		const content = text.trim();
-		if (!content && !images.length && !gif) return;
+		if (!content && !images.length && !gif && !song) return;
 		const draft: Pending = {
 			key: pendingKey.current++,
 			content: text,
 			text: content,
 			images,
 			gif,
+			song,
 			replyTo,
 			progress: images.map(() => 0)
 		};
@@ -448,6 +480,8 @@ export function ChatView(props: Props) {
 		setText('');
 		setImages([]);
 		setGif(null);
+		setSong(null);
+		setSongLink(null);
 		setReplyTo(null);
 		setError(null);
 		setFirstUnread(null);
@@ -482,6 +516,7 @@ export function ChatView(props: Props) {
 					content: draft.text,
 					uploads,
 					gif: draft.gif?.gif ?? null,
+					...(draft.song ? { song: songBody(draft.song) } : {}),
 					reply_to: draft.replyTo?.id ?? null
 				}
 			});
@@ -506,9 +541,12 @@ export function ChatView(props: Props) {
 		settle();
 		// give back what didn't go out, without overwriting what was typed since
 		setText((now) => (now.trim() ? now : draft.content));
-		if (draft.images.length && !gifRef.current)
+		if (draft.images.length && !gifRef.current && !songRef.current)
 			setImages((now) => [...draft.images, ...now].slice(0, maxImages));
-		if (draft.gif && !imagesRef.current.length) setGif((now) => now ?? draft.gif);
+		if (draft.gif && !imagesRef.current.length && !songRef.current)
+			setGif((now) => now ?? draft.gif);
+		if (draft.song && !imagesRef.current.length && !gifRef.current)
+			setSong((now) => now ?? draft.song ?? null);
 		if (draft.replyTo) setReplyTo((now) => now ?? draft.replyTo);
 	}
 
@@ -936,8 +974,47 @@ export function ChatView(props: Props) {
 	const title = direct ? peer?.name ?? `@${props.username}` : group?.name ?? 'Group';
 	const blocked = direct && info ? info.block.me || info.block.peer : false;
 	const canWrite = !blocked && !me?.muted;
-	const maxImages = instance?.limits.messageImages ?? 5;
 	const banner = editing ?? replyTo;
+	const attachItems: AttachItem[] = [
+		...(canImages
+			? [
+					{
+						id: 'images',
+						label: 'Images',
+						hint: `Up to ${maxImages} photos`,
+						icon: ImagePlus,
+						onSelect: async () => {
+							const picked = await pickImages(maxImages - images.length);
+							setImages((now) => [...now, ...picked].slice(0, maxImages));
+						}
+					},
+					{
+						id: 'camera',
+						label: 'Take a photo',
+						hint: 'Use the camera',
+						icon: Camera,
+						onSelect: async () => {
+							const photo = await takePhoto();
+							if (photo) setImages((now) => [...now, photo].slice(0, maxImages));
+						}
+					}
+			  ]
+			: []),
+		...(canSong
+			? [
+					{
+						id: 'song',
+						label: 'Song',
+						hint: 'Share a song, with its lyrics',
+						icon: Music,
+						onSelect: async () => {
+							const picked = await chooseSong();
+							if (picked) setSong(picked);
+						}
+					}
+			  ]
+			: [])
+	];
 
 	const renderItem = ({ item, index }: { item: Msg; index: number }) => {
 		const previous = data[index + 1];
@@ -1294,6 +1371,38 @@ export function ChatView(props: Props) {
 								setImages((now) => now.map((image) => (image === old ? edited : image)))
 							}
 						/>
+						{song ? (
+							<AttachmentFrame label="Remove song" onRemove={() => setSong(null)}>
+								<View style={{ padding: 10, paddingRight: 30, gap: 8 }}>
+									<SongCard song={song} link={false} bare hasPreview={song.has_preview ?? true} />
+									<Button
+										size="sm"
+										style={{ alignSelf: 'flex-start' }}
+										label={song.lyrics ? 'Edit lyrics' : 'Add lyrics'}
+										onPress={async () => {
+											const lines = await chooseLyrics(song);
+											if (lines !== undefined)
+												setSong((now) => (now ? withLyrics(now, lines) : null));
+										}}
+									/>
+								</View>
+							</AttachmentFrame>
+						) : null}
+						{songLink && canSong ? (
+							<SongLinkOffer
+								url={songLink}
+								onAttach={(picked) => {
+									setText((t) => {
+										const next = t.replace(songLink, '').trim();
+										setCursor(next.length);
+										return next;
+									});
+									setSongLink(null);
+									setSong(picked);
+								}}
+								onDismiss={() => setSongLink(null)}
+							/>
+						) : null}
 						<MentionSuggestions
 							users={mention.users}
 							max={4}
@@ -1304,12 +1413,9 @@ export function ChatView(props: Props) {
 								input.current?.setSelection(next.cursor, next.cursor);
 							}}
 						/>
-						{clipboard.available && !editing ? (
+						{clipboard.available && canImages ? (
 							<PasteImageButton
 								onPress={async () => {
-									if (gif) return toast('A message can have a GIF or images, not both');
-									if (images.length >= maxImages)
-										return toast(`You can attach at most ${maxImages} images`);
 									const pasted = await clipboard.paste();
 									if (pasted) setImages((now) => [...now, pasted].slice(0, maxImages));
 								}}
@@ -1317,7 +1423,14 @@ export function ChatView(props: Props) {
 						) : null}
 						<ChatVoiceInput
 							rec={rec}
-							mic={!!instance?.voice_notes && !editing && !text.trim() && !images.length && !gif}
+							mic={
+								!!instance?.voice_notes &&
+								!editing &&
+								!text.trim() &&
+								!images.length &&
+								!gif &&
+								!song
+							}
 							onSend={sendVoice}
 							sendButton={
 								<IconButton
@@ -1331,31 +1444,19 @@ export function ChatView(props: Props) {
 						>
 							{editing ? null : (
 								<>
-									<IconButton
-										label="Attach images"
-										style={{ paddingBottom: 8 }}
-										onPress={async () => {
-											if (gif) return toast('A message can have a GIF or images, not both');
-											const picked = await pickImages(maxImages - images.length);
-											setImages((now) => [...now, ...picked].slice(0, maxImages));
-										}}
-									>
-										<ImagePlus size={22} color={colors.accent} />
-									</IconButton>
-									<IconButton
-										label="Take a photo"
-										style={{ paddingBottom: 8 }}
-										onPress={async () => {
-											if (gif) return toast('A message can have a GIF or images, not both');
-											if (images.length >= maxImages)
-												return toast(`You can attach at most ${maxImages} images`);
-											const photo = await takePhoto();
-											if (photo) setImages((now) => [...now, photo].slice(0, maxImages));
-										}}
-									>
-										<Camera size={22} color={colors.accent} />
-									</IconButton>
-									{instance?.gifs ? (
+									{attachItems.length > 0 ? (
+										<IconButton
+											label="Add to your message"
+											style={{ paddingBottom: 8 }}
+											onPress={() => {
+												Haptics.selectionAsync().catch(() => {});
+												setAttachOpen(true);
+											}}
+										>
+											<Plus size={22} color={colors.accent} />
+										</IconButton>
+									) : null}
+									{instance?.gifs && !song ? (
 										<IconButton
 											label="Send a GIF"
 											style={{ paddingBottom: 9 }}
@@ -1409,6 +1510,12 @@ export function ChatView(props: Props) {
 					react(message, emoji);
 				}}
 				onClose={() => setReactors(null)}
+			/>
+			<AttachSheet
+				visible={attachOpen}
+				items={attachItems}
+				onClose={() => setAttachOpen(false)}
+				title="Add to your message"
 			/>
 			{instance?.gifs ? (
 				<GifPicker
@@ -1526,6 +1633,11 @@ function PendingBubble({
 					/>
 				) : null}
 				{p.voice ? <PendingVoiceContent pending={p} onRetry={onRetry} /> : null}
+				{p.song ? (
+					<View style={{ width: 230 }}>
+						<SongCard song={p.song} link={false} />
+					</View>
+				) : null}
 				{p.text ? <Txt>{p.text}</Txt> : null}
 				{p.voice ? null : (
 					<Txt size={11} muted style={{ alignSelf: 'flex-end' }}>

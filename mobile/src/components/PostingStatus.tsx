@@ -4,7 +4,7 @@ import { X } from 'lucide-react-native';
 import { useEffect } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { voicePreview } from '@/lib/format';
+import { songLabel, voicePreview } from '@/lib/format';
 import { composerHref, dismissOutgoing, useOutgoing, type Outgoing } from '@/lib/posting';
 import { colors } from '@/lib/theme';
 import { useVoiceUpload } from '@/lib/voiceUpload';
@@ -68,7 +68,13 @@ function Card({ outgoing: o }: { outgoing: Outgoing }) {
 					{failed
 						? `${o.error} It’s back in the composer.`
 						: o.draft.content.trim() ||
-						  (voice ? voicePreview(voice.duration_ms) : o.draft.gif ? 'GIF' : 'Images')}
+						  (voice
+								? voicePreview(voice.duration_ms)
+								: o.draft.song
+								? songLabel(o.draft.song)
+								: o.draft.gif
+								? 'GIF'
+								: 'Images')}
 				</Txt>
 				{!failed && voice ? (
 					<View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>

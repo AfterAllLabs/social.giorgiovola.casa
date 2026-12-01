@@ -1,6 +1,17 @@
+import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams, usePreventRemove } from 'expo-router';
 import { Stack } from 'expo-router/stack';
-import { Camera, ChartNoAxesColumn, ChevronDown, ImagePlus, Mic, X } from 'lucide-react-native';
+import {
+	Camera,
+	ChartNoAxesColumn,
+	ChevronDown,
+	ClipboardPaste,
+	ImagePlay,
+	ImagePlus,
+	Mic,
+	Music,
+	Plus
+} from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
 	AppState,
@@ -11,9 +22,10 @@ import {
 	View
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AttachmentFrame } from '@/components/AttachmentFrame';
+import { AttachSheet, type AttachItem } from '@/components/AttachSheet';
 import {
 	AttachmentStrip,
-	PasteImageButton,
 	pickImages,
 	takePhoto,
 	useClipboardImage,
@@ -23,6 +35,8 @@ import { GifPicker } from '@/components/GifPicker';
 import { MentionSuggestions, useMentionSuggestions } from '@/components/mentions';
 import { QuoteCard } from '@/components/media';
 import { pickProfile } from '@/components/overlays';
+import { SongCard } from '@/components/SongCard';
+import { SongLinkOffer } from '@/components/SongLinkOffer';
 import { Avatar, Button, ErrorBanner, IconButton, Input, Loading, Txt } from '@/components/ui';
 import { ComposerRecorder } from '@/components/VoiceRecorder';
 import { useAsParam } from '@/lib/actAs';
@@ -40,8 +54,10 @@ import { isSending, startPost } from '@/lib/posting';
 import { useKnownProfiles } from '@/lib/profilesStore';
 import { useVoiceRecorder } from '@/lib/recorder';
 import { useSession } from '@/lib/session';
+import { chooseLyrics, chooseSong } from '@/lib/songPicker';
+import { addedDeezerLink, withLyrics } from '@/lib/songs';
 import { colors, fonts } from '@/lib/theme';
-import type { Gif, Post } from '@/lib/types';
+import type { Gif, Post, Song } from '@/lib/types';
 import { startVoiceUpload } from '@/lib/voiceUpload';
 
 const DURATIONS = [
@@ -53,7 +69,8 @@ const DURATIONS = [
 
 /** how long typing pauses before the draft is saved */
 const SAVE_DELAY_MS = 800;
-const VOICE_ONLY = 'A voice note can’t have images, a GIF or a poll: only a caption.';
+const VOICE_ONLY = 'A voice note can’t have images, a GIF, a poll or a song: only a caption.';
+const SONG_ONLY = 'A post with a song can only have text.';
 
 /** Writing a post, a reply (?reply=id), a quote (?quote=id) or editing one (?edit=id). */
 export default function Compose() {
@@ -74,6 +91,9 @@ export default function Compose() {
 	const [gif, setGif] = useState<{ gif: Gif; sent: () => void } | null>(null);
 	const [picking, setPicking] = useState(false);
 	const [poll, setPoll] = useState<{ options: string[]; minutes: number } | null>(null);
+	const [song, setSong] = useState<(Song & { has_preview?: boolean }) | null>(null);
+	const [songLink, setSongLink] = useState<string | null>(null);
+	const [attachOpen, setAttachOpen] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	// who posts: the screen the composer was opened from (?as=), else the profile in use, or any
@@ -129,6 +149,7 @@ export default function Compose() {
 	const recPhase = rec.state.phase;
 	const reviewVoice = recPhase === 'review' ? rec.state.voice : null;
 	const recording = recPhase === 'recording' || recPhase === 'paused';
+	const voiceAttached = recPhase !== 'idle';
 	const { restore: restoreVoice } = rec;
 
 	const current: ComposerDraft = {
@@ -137,6 +158,7 @@ export default function Compose() {
 		gif: gif?.gif ?? null,
 		poll,
 		voice: reviewVoice,
+		song: song ?? null,
 		as: postingAs
 	};
 	const latest = useRef(current);
@@ -174,6 +196,7 @@ export default function Compose() {
 		setImages(draft.images);
 		setGif(draft.gif ? { gif: draft.gif, sent: () => {} } : null);
 		setPoll(draft.poll);
+		setSong(draft.song ?? null);
 		setError(draft.error ?? null);
 		if (draft.as) setPicked(draft.as);
 		if (draft.voice) {
@@ -207,7 +230,7 @@ export default function Compose() {
 		if (!loaded.current) return;
 		const timer = setTimeout(persist, SAVE_DELAY_MS);
 		return () => clearTimeout(timer);
-	}, [text, images, gif, poll, reviewVoice, postingAs, persist]);
+	}, [text, images, gif, poll, song, reviewVoice, postingAs, persist]);
 
 	// closing while recording: stop into review first, so the recording is whole in the draft
 	const allowLeave = usePreventRemove(recording, ({ repeat }) => {
@@ -224,6 +247,84 @@ export default function Compose() {
 			restore();
 	});
 
+	// what can be attached now: incompatible tools are hidden instead of disabled
+	const canImages = !gif && !song && !voiceAttached && images.length < maxImages;
+	const canGif = !!instance?.gifs && images.length === 0 && !song && !voiceAttached;
+	const canPoll = !poll && !song && !voiceAttached;
+	const canSong =
+		!!instance?.music && !song && images.length === 0 && !gif && !poll && !voiceAttached;
+	const canVoice =
+		!!instance?.voice_notes && !voiceAttached && images.length === 0 && !gif && !poll && !song;
+	const canPasteImage = clipboard.available && canImages;
+
+	// the offer of a pasted Deezer link goes when the link does (or a song can no longer attach)
+	useEffect(() => {
+		if (songLink && (!text.includes(songLink) || !canSong || editing)) setSongLink(null);
+	}, [songLink, text, canSong, editing]);
+
+	function onChangeText(next: string) {
+		if (!editing && canSong) {
+			const added = addedDeezerLink(text, next);
+			if (added) setSongLink(added);
+		}
+		setText(next);
+	}
+
+	async function pickSong() {
+		const pickedSong = await chooseSong();
+		if (pickedSong) setSong(pickedSong);
+	}
+
+	const menuItems: AttachItem[] = [
+		...(canPoll
+			? [
+					{
+						id: 'poll',
+						label: 'Poll',
+						hint: 'Ask a question, up to 4 options',
+						icon: ChartNoAxesColumn,
+						onSelect: () => setPoll({ options: ['', ''], minutes: 1440 })
+					}
+			  ]
+			: []),
+		...(canSong
+			? [
+					{
+						id: 'song',
+						label: 'Song',
+						hint: 'Share a song, with its lyrics',
+						icon: Music,
+						onSelect: pickSong
+					}
+			  ]
+			: []),
+		...(canGif
+			? [
+					{
+						id: 'gif',
+						label: 'GIF',
+						hint: 'Search for a GIF',
+						icon: ImagePlay,
+						onSelect: () => setPicking(true)
+					}
+			  ]
+			: []),
+		...(canPasteImage
+			? [
+					{
+						id: 'paste',
+						label: 'Paste image',
+						hint: 'From your clipboard',
+						icon: ClipboardPaste,
+						onSelect: async () => {
+							const pasted = await clipboard.paste();
+							if (pasted) setImages((now) => [...now, pasted].slice(0, maxImages));
+						}
+					}
+			  ]
+			: [])
+	];
+
 	const title = editing
 		? 'Edit post'
 		: params.reply
@@ -239,7 +340,8 @@ export default function Compose() {
 		text.length <= maxLength &&
 		(text.trim().length > 0 ||
 			(hasMedia && !poll) ||
-			(hasVoice && !hasMedia && !poll) ||
+			(hasVoice && !hasMedia && !poll && !song) ||
+			(!!song && !hasMedia && !poll && !hasVoice) ||
 			(editing && !!target)) &&
 		(!poll || poll.options.filter((o) => o.trim()).length >= (limits.pollOptionsMin ?? 2));
 
@@ -265,7 +367,8 @@ export default function Compose() {
 		if (!composer || !owner.current) return;
 		// still recording: what's recorded so far is the note
 		const voice = recording ? await rec.take() : reviewVoice;
-		if (voice && (hasMedia || poll)) return setError(VOICE_ONLY);
+		if (voice && (hasMedia || poll || song)) return setError(VOICE_ONLY);
+		if (song && (hasMedia || poll)) return setError(SONG_ONLY);
 		// the saved draft is exactly what's sent, and stays until the post lands
 		const draft: ComposerDraft = { ...current, voice, error: null };
 		submitted.current = true;
@@ -371,7 +474,7 @@ export default function Compose() {
 						autoFocus
 						multiline
 						value={text}
-						onChangeText={setText}
+						onChangeText={onChangeText}
 						onSelectionChange={(e) => setCursor(e.nativeEvent.selection.end)}
 						placeholder={
 							poll ? 'Ask a question' : params.reply ? 'Giorgia un commento' : instance?.motd ?? ''
@@ -398,6 +501,21 @@ export default function Compose() {
 						input.current?.setSelection(next.cursor, next.cursor);
 					}}
 				/>
+				{songLink && !editing && canSong ? (
+					<SongLinkOffer
+						url={songLink}
+						onAttach={(pickedSong) => {
+							setText((t) => {
+								const next = t.replace(songLink, '').trim();
+								setCursor(next.length);
+								return next;
+							});
+							setSongLink(null);
+							setSong(pickedSong);
+						}}
+						onDismiss={() => setSongLink(null)}
+					/>
+				) : null}
 				<AttachmentStrip
 					images={images}
 					gif={gif?.gif ?? null}
@@ -408,59 +526,64 @@ export default function Compose() {
 					}
 				/>
 				<ComposerRecorder rec={rec} />
-				{poll ? (
-					<View
-						style={{
-							borderWidth: 1,
-							borderColor: colors.line,
-							borderRadius: 5,
-							padding: 10,
-							gap: 10
-						}}
-					>
-						<View style={{ flexDirection: 'row', alignItems: 'center' }}>
-							<Txt bold style={{ flex: 1 }}>
-								Poll
-							</Txt>
-							<IconButton label="Remove poll" onPress={() => setPoll(null)}>
-								<X size={18} color={colors.muted} />
-							</IconButton>
-						</View>
-						{poll.options.map((option, index) => (
-							<Input
-								key={index}
-								value={option}
-								maxLength={limits.pollOption ?? 80}
-								autoCapitalize="sentences"
-								placeholder={`Option ${index + 1}`}
-								onChangeText={(value) =>
-									setPoll({
-										...poll,
-										options: poll.options.map((o, i) => (i === index ? value : o))
-									})
-								}
-							/>
-						))}
-						{poll.options.length < (limits.pollOptionsMax ?? 4) ? (
+				{song ? (
+					<AttachmentFrame label="Remove song" onRemove={() => setSong(null)}>
+						<View style={{ padding: 10, paddingRight: 30, gap: 10 }}>
+							<SongCard song={song} link={false} bare hasPreview={song.has_preview ?? true} />
 							<Button
 								size="sm"
-								label="Add option"
 								style={{ alignSelf: 'flex-start' }}
-								onPress={() => setPoll({ ...poll, options: [...poll.options, ''] })}
+								label={song.lyrics ? 'Edit lyrics' : 'Add lyrics'}
+								onPress={async () => {
+									const lines = await chooseLyrics(song);
+									if (lines !== undefined) setSong((now) => (now ? withLyrics(now, lines) : null));
+								}}
 							/>
-						) : null}
-						<View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5 }}>
-							{DURATIONS.map((duration) => (
-								<Button
-									key={duration.minutes}
-									size="sm"
-									variant={poll.minutes === duration.minutes ? 'primary' : 'default'}
-									label={duration.label}
-									onPress={() => setPoll({ ...poll, minutes: duration.minutes })}
+						</View>
+					</AttachmentFrame>
+				) : null}
+				{poll ? (
+					<AttachmentFrame label="Remove poll" onRemove={() => setPoll(null)}>
+						<View style={{ padding: 10, gap: 10 }}>
+							<Txt bold style={{ paddingRight: 28 }}>
+								Poll
+							</Txt>
+							{poll.options.map((option, index) => (
+								<Input
+									key={index}
+									value={option}
+									maxLength={limits.pollOption ?? 80}
+									autoCapitalize="sentences"
+									placeholder={`Option ${index + 1}`}
+									onChangeText={(value) =>
+										setPoll({
+											...poll,
+											options: poll.options.map((o, i) => (i === index ? value : o))
+										})
+									}
 								/>
 							))}
+							{poll.options.length < (limits.pollOptionsMax ?? 4) ? (
+								<Button
+									size="sm"
+									label="Add option"
+									style={{ alignSelf: 'flex-start' }}
+									onPress={() => setPoll({ ...poll, options: [...poll.options, ''] })}
+								/>
+							) : null}
+							<View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5 }}>
+								{DURATIONS.map((duration) => (
+									<Button
+										key={duration.minutes}
+										size="sm"
+										variant={poll.minutes === duration.minutes ? 'primary' : 'default'}
+										label={duration.label}
+										onPress={() => setPoll({ ...poll, minutes: duration.minutes })}
+									/>
+								))}
+							</View>
 						</View>
-					</View>
+					</AttachmentFrame>
 				) : null}
 				{params.quote && target ? (
 					<QuoteCard quote={{ ...target, is_quote: !!target.quote }} />
@@ -479,76 +602,49 @@ export default function Compose() {
 						borderTopColor: colors.line
 					}}
 				>
-					<IconButton
-						label="Attach images"
-						onPress={async () => {
-							if (gif) return setError('A post can have a GIF or images, not both.');
-							if (recPhase !== 'idle') return setError(VOICE_ONLY);
-							const picked = await pickImages(maxImages - images.length);
-							setImages((now) => [...now, ...picked].slice(0, maxImages));
-						}}
-					>
-						<ImagePlus size={22} color={iconColor} />
-					</IconButton>
-					<IconButton
-						label="Take a photo"
-						onPress={async () => {
-							if (gif) return setError('A post can have a GIF or images, not both.');
-							if (recPhase !== 'idle') return setError(VOICE_ONLY);
-							if (images.length >= maxImages)
-								return setError(`You can attach at most ${maxImages} images.`);
-							const photo = await takePhoto();
-							if (photo) setImages((now) => [...now, photo].slice(0, maxImages));
-						}}
-					>
-						<Camera size={22} color={iconColor} />
-					</IconButton>
-					{instance?.gifs ? (
-						<IconButton
-							label="Add a GIF"
-							onPress={() => {
-								if (images.length) return setError('A post can have a GIF or images, not both.');
-								if (recPhase !== 'idle') return setError(VOICE_ONLY);
-								setPicking(true);
-							}}
-						>
-							<Txt bold accent size={15}>
-								GIF
-							</Txt>
-						</IconButton>
+					{canImages ? (
+						<>
+							<IconButton
+								label="Take a photo"
+								onPress={async () => {
+									const photo = await takePhoto();
+									if (photo) setImages((now) => [...now, photo].slice(0, maxImages));
+								}}
+							>
+								<Camera size={22} color={iconColor} />
+							</IconButton>
+							<IconButton
+								label="Attach images"
+								onPress={async () => {
+									const pickedImages = await pickImages(maxImages - images.length);
+									setImages((now) => [...now, ...pickedImages].slice(0, maxImages));
+								}}
+							>
+								<ImagePlus size={22} color={iconColor} />
+							</IconButton>
+						</>
 					) : null}
-					<IconButton
-						label="Add a poll"
-						onPress={() => {
-							if (recPhase !== 'idle') return setError(VOICE_ONLY);
-							setPoll(poll ?? { options: ['', ''], minutes: 1440 });
-						}}
-					>
-						<ChartNoAxesColumn size={22} color={iconColor} />
-					</IconButton>
-					{instance?.voice_notes ? (
+					{canVoice ? (
 						<IconButton
 							label="Record a voice note"
 							onPress={() => {
-								if (recPhase !== 'idle') return;
-								if (hasMedia || poll) return setError(VOICE_ONLY);
 								setError(null);
 								rec.startLocked();
 							}}
 						>
-							<Mic size={22} color={recPhase === 'idle' ? iconColor : colors.muted} />
+							<Mic size={22} color={iconColor} />
 						</IconButton>
 					) : null}
-					{clipboard.available ? (
-						<PasteImageButton
-							onPress={async () => {
-								if (gif) return setError('A post can have a GIF or images, not both.');
-								if (images.length >= maxImages)
-									return setError(`You can attach at most ${maxImages} images.`);
-								const pasted = await clipboard.paste();
-								if (pasted) setImages((now) => [...now, pasted].slice(0, maxImages));
+					{menuItems.length > 0 ? (
+						<IconButton
+							label="Add to your post"
+							onPress={() => {
+								Haptics.selectionAsync().catch(() => {});
+								setAttachOpen(true);
 							}}
-						/>
+						>
+							<Plus size={24} color={iconColor} />
+						</IconButton>
 					) : null}
 					<View style={{ flex: 1 }} />
 					<Txt
@@ -560,12 +656,18 @@ export default function Compose() {
 					</Txt>
 				</View>
 			)}
+			<AttachSheet
+				visible={attachOpen}
+				items={menuItems}
+				onClose={() => setAttachOpen(false)}
+				title="Add to your post"
+			/>
 			{instance?.gifs ? (
 				<GifPicker
 					config={instance.gifs}
 					visible={picking}
 					onClose={() => setPicking(false)}
-					onPick={(picked, sent) => setGif({ gif: picked, sent })}
+					onPick={(pickedGif, sent) => setGif({ gif: pickedGif, sent })}
 				/>
 			) : null}
 		</KeyboardAvoidingView>

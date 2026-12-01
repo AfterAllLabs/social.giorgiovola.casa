@@ -8,6 +8,7 @@ import { pickProfile, showMenu, toast, viewImages } from '@/components/overlays'
 import { PostCard } from '@/components/PostCard';
 import { PostList } from '@/components/PostList';
 import { openLink, RichText } from '@/components/RichText';
+import { SongCard } from '@/components/SongCard';
 import { ViewingAsBar } from '@/components/ViewingAsBar';
 import {
 	Avatar,
@@ -35,7 +36,7 @@ type Tab = 'posts' | 'replies' | 'regiorgs';
 export default function UserScreen() {
 	const params = useLocalSearchParams<{ username: string }>();
 	const username = params.username.replace(/^@/, '').toLowerCase();
-	const { me, profileKey } = useSession();
+	const { me, instance, profileKey } = useSession();
 	const as = useAsParam();
 	const profiles = useKnownProfiles();
 	const [profile, setProfile] = useState<Profile | null>(null);
@@ -63,6 +64,7 @@ export default function UserScreen() {
 	}, [load, profileKey]);
 	useBus('pins_changed', load);
 	useBus('moderation_changed', load);
+	useBus('profile_changed', load);
 
 	/** follows or unfollows as `who` (null: the screen's profile); the buttons show the screen's */
 	async function setFollow(who: string | null, follow: boolean) {
@@ -212,6 +214,9 @@ export default function UserScreen() {
 					<Txt accent onPress={() => openLink(profile.website)} suppressHighlighting>
 						{websiteLabel(profile.website)}
 					</Txt>
+				) : null}
+				{profile.profile_song && instance?.music ? (
+					<SongCard song={profile.profile_song} href={`/user/${username}`} />
 				) : null}
 				<Txt size={13} muted>
 					Joined {shortDate(profile.created_at)}
