@@ -722,7 +722,7 @@ export const v1Groups: V1Group[] = [
 				method: 'PATCH / DELETE',
 				path: '/api/v1/me/bots/:username',
 				auth: 'account',
-				summary: 'edit a bot `{ name, username, bio, website }` / delete it'
+				summary: 'edit a bot `{ name, username, bio, website, profile_song }` / delete it'
 			},
 			{
 				method: 'PUT / DELETE',

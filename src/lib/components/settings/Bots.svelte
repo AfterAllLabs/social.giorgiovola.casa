@@ -4,8 +4,10 @@
 	import Button from '#lib/components/Button.svelte';
 	import LocalTime from '#lib/components/LocalTime.svelte';
 	import NewTokenPanel from './NewToken.svelte';
+	import ProfileSongField from './ProfileSongField.svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { api, messageOf } from '#lib/api.js';
+	import { profileSongChange } from '#lib/songs.js';
 	import { DAY, hintClass, sectionClass, type Bot, type NewToken } from '#lib/settings.js';
 
 	let { bots, max }: { bots: Bot[]; max: number } = $props();
@@ -25,6 +27,10 @@
 		void editingBot;
 		return false;
 	});
+
+	// its pinned song: reset to the saved one when opening another bot or after a save
+	const editedBot = $derived(bots.find((b) => b.id === editingBot));
+	let botSong = $derived(editedBot?.profile_song ?? null);
 
 	const canAddBot = $derived(bots.length < max);
 
@@ -80,6 +86,7 @@
 		const form = new FormData(e.currentTarget as HTMLFormElement);
 		const avatar = botAvatar;
 		const removeAvatar = removeBotAvatar;
+		const song = profileSongChange(botSong, editedBot?.profile_song ?? null);
 		const ok = await run(async () => {
 			await api(`me/bots/${username}`, {
 				method: 'PATCH',
@@ -87,7 +94,8 @@
 					name: form.get('name'),
 					username: form.get('username'),
 					bio: form.get('bio'),
-					website: form.get('website')
+					website: form.get('website'),
+					...song
 				}
 			});
 			// the username may just have changed
@@ -233,6 +241,7 @@
 									value={bot.website}
 								/>
 							</div>
+							<ProfileSongField bind:song={botSong} disabled={busy} id="bot-song-{bot.id}" />
 							<div class="flex items-center gap-1.5">
 								<Button type="submit" disabled={busy}>Save</Button>
 								<Button onclick={() => (editingBot = null)}>Cancel</Button>

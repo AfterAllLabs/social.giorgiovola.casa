@@ -1,11 +1,13 @@
 <script lang="ts">
 	import AvatarInput from '#lib/components/AvatarInput.svelte';
 	import Button from '#lib/components/Button.svelte';
+	import ProfileSongField from '#lib/components/settings/ProfileSongField.svelte';
 	import type { PageProps } from './$types';
 	import { invalidateAll } from '$app/navigation';
 	import { api, messageOf } from '#lib/api.js';
 	import { userOf, type Me } from '#lib/me.js';
 	import { user } from '#lib/store.js';
+	import { profileSongChange } from '#lib/songs.js';
 	import { fieldClass, hintClass, inputClass, labelClass, sectionClass } from '#lib/settings.js';
 
 	let { data }: PageProps = $props();
@@ -24,6 +26,8 @@
 		void profile;
 		return false;
 	});
+	// the pinned song, reset to the saved one when the profile changes or is saved
+	let song = $derived(profile.profile_song);
 
 	// the profile in use: an identity is edited the same way as the account
 	async function save(e: SubmitEvent) {
@@ -48,7 +52,8 @@
 					name: fields.get('name'),
 					username: fields.get('username'),
 					bio: fields.get('bio'),
-					website: fields.get('website')
+					website: fields.get('website'),
+					...profileSongChange(song, profile.profile_song)
 				}
 			});
 			// the header and menus read the store, which the layout only fills on the first load
@@ -149,6 +154,7 @@
 					value={profile.website}
 				/>
 			</div>
+			<ProfileSongField bind:song disabled={busy} />
 			<div class="flex items-center gap-2.5">
 				<Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button>
 				{#if saved}<span class="text-[0.85em] text-muted">Saved</span>{/if}

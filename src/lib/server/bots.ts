@@ -9,7 +9,13 @@ import { isUniqueViolation, parseId, validateName, validateUsername } from './va
 import { ApiError } from './api.js';
 import { removeAvatarFiles } from './accounts.js';
 import { imagesOfMessagesOf, imagesOfPostTrees, removeUploads } from './images.js';
-import { updateProfile, type ProfileChanges } from './profile.js';
+import {
+	parseProfileSong,
+	profileColumns,
+	setProfileSong,
+	updateProfile,
+	type ProfileChanges
+} from './profile.js';
 import { closeBotStreams } from './realtime.js';
 import type { User } from '#lib/types.js';
 
@@ -129,6 +135,7 @@ export function listBots(accountId: number) {
 			avatar: users.avatar,
 			bio: users.bio,
 			website: users.website,
+			profile_song: users.profile_song,
 			created_at: users.created_at,
 			last_used_at: bots.last_used_at
 		})
@@ -292,19 +299,32 @@ export async function regenerateBotToken(accountId: number, username: string) {
 	return { username: bot.username, token };
 }
 
-/** Edits a bot's profile; `avatar` null removes it, undefined keeps it. */
+/**
+ * Edits a bot's profile; `avatar` null removes it, undefined keeps it. `profileSong` is the
+ * `profile_song` of the request as parseProfileSong reads it: undefined keeps it, null removes it.
+ */
 export async function editBot(
 	accountId: number,
 	username: string,
 	changes: ProfileChanges,
 	avatar?: Buffer | null,
 	/** the caller already counted this action (before reading an upload) */
-	counted = false
+	counted = false,
+	profileSong?: unknown
 ) {
 	if (!counted) manageLimited(accountId);
 	const bot = await ownedBot(accountId, username);
+	// from Deezer, so before anything is written
+	const song = await parseProfileSong(profileSong, bot.id);
+	// only the song: the profile as it is
+	if (Object.keys(changes).length === 0 && avatar === undefined && song !== undefined) {
+		await setProfileSong(bot.id, song);
+		const [profile] = await db.select(profileColumns).from(users).where(eq(users.id, bot.id));
+		return profile;
+	}
 	const result = await updateProfile(bot.id, bot.username, changes, avatar);
 	if ('error' in result) throw new ApiError(400, result.error);
+	if (song !== undefined) await setProfileSong(bot.id, song);
 	// the stream matches mentions against the username it was opened with
 	if (result.profile.username !== bot.username) closeBotStreams([bot.id]);
 	return result.profile;

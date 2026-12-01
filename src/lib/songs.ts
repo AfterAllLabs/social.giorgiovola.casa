@@ -38,6 +38,18 @@ export const songBody = (song: Song) => ({
 	...(song.lyrics?.lines.length ? { lyrics: { lines: song.lyrics.lines } } : {})
 });
 
+/**
+ * The `profile_song` field of a profile edit: nothing when the song is the one already saved (the
+ * server would read it from Deezer again), else the song as sent (`{ id, lyrics? }`) or null to
+ * remove it.
+ */
+export const profileSongChange = (song: Song | null, saved: Song | null) => {
+	const next = song ? songBody(song) : null;
+	return JSON.stringify(next) === JSON.stringify(saved ? songBody(saved) : null)
+		? {}
+		: { profile_song: next };
+};
+
 /** The song with these lyrics (or without). `source` is the server's to decide; it is only for show. */
 export const withLyrics = (
 	song: Song,
