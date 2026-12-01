@@ -8,6 +8,7 @@ import type {
 	GroupMessage,
 	GroupMessageKind,
 	Gif,
+	Song,
 	VoiceNote
 } from '#lib/types.js';
 import { messagePreview } from '#lib/mediaPreview.js';
@@ -15,7 +16,7 @@ import { groupEventText } from '#lib/groupEvents.js';
 import { linkedPosts } from './linkedPosts.js';
 import { filesOf, type StoredImage } from './images.js';
 import { EDIT_INTERVAL, editable } from '#lib/messageEdits.js';
-import { messageFallback, stripFallback } from './voiceFallback.js';
+import { messageFallback, songFallback, stripFallback } from './voiceFallback.js';
 import { markGroupReactionsRead, withRepliesAndReactions } from './messageReactions.js';
 import { hit, isLimited } from './ratelimit.js';
 import { LIMITS, USERNAME_RE } from './validation.js';
@@ -362,6 +363,7 @@ function selectMessages(where: SQL | undefined) {
 			image_sizes: group_messages.image_sizes,
 			gif: group_messages.gif,
 			audio: group_messages.audio,
+			song: group_messages.song,
 			reply_to_id: group_messages.reply_to_id,
 			created_at: group_messages.created_at,
 			edited_at: group_messages.edited_at,
@@ -401,6 +403,7 @@ async function toGroupMessages(rows: MessageRow[]): Promise<GroupMessage[]> {
 		image_sizes: r.image_sizes,
 		gif: r.gif,
 		audio: r.audio,
+		song: r.song,
 		created_at: r.created_at,
 		edited_at: r.edited_at,
 		linked_post: linked[i],
@@ -454,7 +457,8 @@ export async function sendGroupMessage(
 	images: StoredImage[] = [],
 	replyTo: number | null = null,
 	gif: Gif | null = null,
-	audio: VoiceNote | null = null
+	audio: VoiceNote | null = null,
+	song: Song | null = null
 ): Promise<GroupMessage> {
 	const [row] = await db
 		.insert(group_messages)
@@ -466,6 +470,7 @@ export async function sendGroupMessage(
 			image_sizes: images.length ? images.map((i) => i.size) : null,
 			gif,
 			audio,
+			song,
 			reply_to_id: replyTo
 		})
 		.returning({ id: group_messages.id });
@@ -496,6 +501,7 @@ export async function editGroupMessage(
 			images: group_messages.images,
 			gif: group_messages.gif,
 			audio: group_messages.audio,
+			song: group_messages.song,
 			created_at: group_messages.created_at
 		})
 		.from(group_messages)
@@ -504,7 +510,9 @@ export async function editGroupMessage(
 	if (!editable(found.created_at)) return 'expired';
 	// what an old client showed for the voice note comes back with the caption it edited
 	if (found.audio) content = stripFallback(content, messageFallback(found.audio.duration_ms));
-	if (!content && found.images.length === 0 && !found.gif && !found.audio) return 'empty';
+	if (found.song) content = stripFallback(content, songFallback(found.song));
+	if (!content && found.images.length === 0 && !found.gif && !found.audio && !found.song)
+		return 'empty';
 	// the same text: nothing to mark as edited
 	if (content !== found.content) {
 		const updated = await db
@@ -605,6 +613,7 @@ export async function getGroupConversations(userId: number): Promise<GroupConver
 				images: sql<number>`CARDINALITY(${group_messages.images})`,
 				gif: sql<boolean>`(${group_messages.gif} IS NOT NULL)`,
 				audio_ms: sql<number | null>`(${group_messages.audio}->>'duration_ms')::int`,
+				song_title: sql<string | null>`(${group_messages.song}->>'title')`,
 				created_at: group_messages.created_at
 			})
 			.from(group_messages)

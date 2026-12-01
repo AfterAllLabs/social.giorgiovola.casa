@@ -16,7 +16,7 @@ import {
 import { PUBLIC_URL } from '$app/env/public';
 import type { ChatMessage, GroupMessage, NotificationType } from '#lib/types.js';
 import { mentions } from '#lib/mentions.js';
-import { audioPreview } from '#lib/mediaPreview.js';
+import { audioPreview, songLabel } from '#lib/mediaPreview.js';
 import { fcmConfigured, sendFcm } from './fcm.js';
 
 /**
@@ -268,12 +268,14 @@ async function deliverApp(
 	return tally;
 }
 
-/** What a push says of a message: its voice note, text, GIF or photo. */
+/** What a push says of a message: its voice note, text, song, GIF or photo. */
 const messageText = (message: ChatMessage | GroupMessage) =>
 	message.audio
 		? audioPreview(message.audio.duration_ms, message.content && clip(message.content))
 		: message.content
 		? clip(message.content)
+		: message.song
+		? songLabel(message.song)
 		: message.gif
 		? '🎞️ GIF'
 		: '📷 Photo';
@@ -435,7 +437,10 @@ async function postPayloads(rows: PendingPush[], out: Payloads) {
 			id: inbox.id,
 			type: inbox.type,
 			post_id: sql<number>`${inbox.post_id}`,
-			content: posts.content,
+			// a post that is only a song says which: `🎵 Title — Artist`
+			content: sql<
+				string | null
+			>`COALESCE(NULLIF(${posts.content}, ''), CASE WHEN ${posts.song} IS NOT NULL THEN '🎵 ' || (${posts.song}->>'title') || ' — ' || (${posts.song}->>'artist') END)`,
 			sender_name: sender.name,
 			sender_username: sender.username,
 			recipient_username: recipient.username,

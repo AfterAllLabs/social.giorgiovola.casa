@@ -1,4 +1,4 @@
-import { VOICE_NOTES } from '#lib/server/voiceFallback.js';
+import { fallbacksFor } from '#lib/server/voiceFallback.js';
 import type { RequestHandler } from './$types';
 import { botHandler } from '#lib/server/bots.js';
 import { openBotStream, tooManyStreams } from '#lib/server/realtime.js';
@@ -9,7 +9,7 @@ import { openBotStream, tooManyStreams } from '#lib/server/realtime.js';
  * /api/bot/mentions and /api/bot/feed.
  */
 export const GET: RequestHandler = botHandler(({ user }, { locals, request }) => {
-	const body = openBotStream(user, request.signal, locals.clientFeatures.has(VOICE_NOTES));
+	const body = openBotStream(user, request.signal, fallbacksFor(locals.clientFeatures));
 	if (!body) return tooManyStreams();
 	return new Response(body, {
 		headers: {

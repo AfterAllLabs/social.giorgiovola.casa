@@ -5,6 +5,14 @@ import { building } from '$app/env';
 // already treats as "not configured" (no webhook, no proxy header).
 const optional = (input: string | undefined) => input ?? '';
 
+// on or off, on when unset
+const onOff = (name: string) => (input: string | undefined) => {
+	const value = (input ?? '').trim().toLowerCase();
+	if (value === '' || value === 'on' || value === 'true' || value === '1') return true;
+	if (value === 'off' || value === 'false' || value === '0') return false;
+	throw new Error(`${name} must be on or off`);
+};
+
 export const variables = defineEnvVars({
 	PUBLIC_URL: { public: true, schema: optional },
 	// the search box's placeholder, shown in the browser too
@@ -56,6 +64,10 @@ export const variables = defineEnvVars({
 			return level;
 		}
 	},
+	// songs on posts and messages: Deezer's catalogue and previews (src/lib/server/music.ts), and
+	// LRCLIB's lyrics for picking an excerpt (src/lib/server/lyrics.ts). LYRICS needs MUSIC
+	MUSIC: { schema: onOff('MUSIC') },
+	LYRICS: { schema: onOff('LYRICS') },
 	ADDRESS_HEADER: { schema: optional },
 	// the mobile apps allowed to use this instance's passkeys and open its invite links
 	// (src/lib/server/appLinks.ts), served in /.well-known. Apple: TEAMID.bundle ids. Android: the package and its signing certificates'

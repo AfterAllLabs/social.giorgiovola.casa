@@ -1,5 +1,7 @@
 import { eq } from 'drizzle-orm';
+import type { Song } from '#lib/types.js';
 import { db, users } from './db/index.js';
+import { parseSong } from './music.js';
 import { removeAvatarFiles } from './accounts.js';
 import { AVATAR_SIZE, ImageError, sniffImage, toWebp } from './images.js';
 import * as storage from './storage.js';
@@ -137,4 +139,22 @@ export async function updateProfile(
 		if (isUniqueViolation(e)) return { error: 'Username already in use.' };
 		throw e;
 	}
+}
+
+/**
+ * The `profile_song` of a profile edit: undefined when the request doesn't have it (the song
+ * stays), null to remove it, else the song as parseSong checks it: `{ id, lyrics? }`.
+ */
+export async function parseProfileSong(
+	raw: unknown,
+	userId: number
+): Promise<Song | null | undefined> {
+	if (raw === undefined) return undefined;
+	if (raw === null) return null;
+	return (await parseSong(raw, userId)) ?? null;
+}
+
+/** Pins a song to the profile, or removes it (null). */
+export async function setProfileSong(userId: number, song: Song | null) {
+	await db.update(users).set({ profile_song: song }).where(eq(users.id, userId));
 }

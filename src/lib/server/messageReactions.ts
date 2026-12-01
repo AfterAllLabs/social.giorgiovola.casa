@@ -92,13 +92,16 @@ async function repliedTo(thread: Thread, ids: number[]) {
 			content: sql<string>`LEFT(${table.content}, ${REPLY_PREVIEW_LENGTH})`,
 			images: sql<number>`CARDINALITY(${table.images})::int`,
 			gif: sql<boolean>`(${table.gif} IS NOT NULL)`,
-			audio_ms: sql<number | null>`(${table.audio}->>'duration_ms')::int`
+			audio_ms: sql<number | null>`(${table.audio}->>'duration_ms')::int`,
+			song: sql<
+				MessageReplyTo['song']
+			>`CASE WHEN ${table.song} IS NULL THEN NULL ELSE jsonb_build_object('title', ${table.song}->>'title', 'artist', ${table.song}->>'artist') END`
 		})
 		.from(table)
 		.innerJoin(users, eq(users.id, table.sender_id))
 		.where(inArray(table.id, [...new Set(ids)]));
-	for (const { id, username, name, content, images, gif, audio_ms } of rows) {
-		byId.set(id, { id, sender: { username, name }, content, images, gif, audio_ms });
+	for (const { id, username, name, content, images, gif, audio_ms, song } of rows) {
+		byId.set(id, { id, sender: { username, name }, content, images, gif, audio_ms, song });
 	}
 	return byId;
 }
@@ -284,6 +287,7 @@ export type LatestReaction = {
 	images: number;
 	gif: boolean;
 	audio: boolean;
+	song: boolean;
 	created_at: Date;
 };
 
@@ -304,6 +308,7 @@ export async function latestDirectReactions(userId: number) {
 			images: sql<number>`CARDINALITY(${messages.images})::int`,
 			gif: sql<boolean>`(${messages.gif} IS NOT NULL)`,
 			audio: sql<boolean>`(${messages.audio} IS NOT NULL)`,
+			song: sql<boolean>`(${messages.song} IS NOT NULL)`,
 			created_at: message_reactions.created_at
 		})
 		.from(message_reactions)
@@ -331,6 +336,7 @@ export async function latestGroupReactions(userId: number, groupIds: number[]) {
 			images: sql<number>`CARDINALITY(${group_messages.images})::int`,
 			gif: sql<boolean>`(${group_messages.gif} IS NOT NULL)`,
 			audio: sql<boolean>`(${group_messages.audio} IS NOT NULL)`,
+			song: sql<boolean>`(${group_messages.song} IS NOT NULL)`,
 			created_at: group_message_reactions.created_at
 		})
 		.from(group_message_reactions)
@@ -354,6 +360,8 @@ export function reactionPreview(reaction: LatestReaction, userId: number) {
 		? `“${reaction.content}${clipped}”`
 		: reaction.audio
 		? 'a voice message'
+		: reaction.song
+		? 'a song'
 		: reaction.gif
 		? 'a GIF'
 		: reaction.images > 0

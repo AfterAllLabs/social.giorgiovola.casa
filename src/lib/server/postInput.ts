@@ -22,7 +22,8 @@ import { audioPending, parseAudioId, sendWithAudio } from './stagedAudio.js';
 import { onPostEdited } from './notify.js';
 import { warmLinkPreview } from './linkPreviews.js';
 import { parseGif } from './gifs.js';
-import { postFallback, stripFallback } from './voiceFallback.js';
+import { parseSong } from './music.js';
+import { postFallback, songFallback, stripFallback } from './voiceFallback.js';
 
 /** Writing posts: the input of a new post, editing and deleting. */
 
@@ -50,6 +51,7 @@ export async function readPostBody(request: Request, locals: App.Locals): Promis
 				quote_of: form.get('quote_of') || null,
 				gif: form.get('gif'),
 				audio: form.get('audio'),
+				song: form.get('song'),
 				poll: form.has('poll_options')
 					? { options: form.getAll('poll_options'), minutes: form.get('poll_minutes') }
 					: null
@@ -80,12 +82,15 @@ export async function submitPost(
 	const content = typeof body.content === 'string' ? normalizePostContent(body.content) : '';
 	const gif = parseGif(body.gif) ?? null;
 	const audioId = parseAudioId(body.audio);
-	if (!content && !gif && !audioId && files.length === 0 && staged.length === 0)
+	const hasSong = body.song !== undefined && body.song !== null && body.song !== '';
+	if (!content && !gif && !audioId && !hasSong && files.length === 0 && staged.length === 0)
 		fail(400, 'Missing content');
 	if (gif && files.length + staged.length > 0)
 		fail(400, 'A post can have a GIF or images, not both');
 	if (audioId && (gif || files.length + staged.length > 0 || body.poll != null))
 		fail(400, "A voice note can't have images, a GIF or a poll: only a caption");
+	if (hasSong && (gif || audioId || files.length + staged.length > 0 || body.poll != null))
+		fail(400, "A song can't have images, a GIF, a poll or a voice note: only text");
 	if (content.length > LIMITS.postContent)
 		fail(400, `Posts can be at most ${LIMITS.postContent} characters`);
 
@@ -108,6 +113,9 @@ export async function submitPost(
 		if (!ext) fail(400, 'Unsupported image type, use PNG, JPEG, GIF, WebP, AVIF, BMP, ICO or SVG');
 		uploads.push({ buffer, ext });
 	}
+
+	// from Deezer, so after everything that can be refused without asking it
+	const song = (await parseSong(body.song, user.id)) ?? null;
 
 	const reply_to = body.reply_to != null ? parseId(body.reply_to) : null;
 	if (body.reply_to != null && reply_to === null) fail(400, 'Invalid reply_to');
@@ -155,6 +163,7 @@ export async function submitPost(
 			images,
 			image_sizes,
 			gif,
+			song,
 			reply_to,
 			quote_of,
 			poll: poll.poll
@@ -177,6 +186,7 @@ export async function editPost(user: Pick<User, 'id'>, postId: number, rawConten
 			images: posts.images,
 			gif: posts.gif,
 			audio: posts.audio,
+			song: posts.song,
 			poll: polls.post_id,
 			username: users.username
 		})
@@ -188,12 +198,14 @@ export async function editPost(user: Pick<User, 'id'>, postId: number, rawConten
 	if (post.user_id !== user.id) fail(403, 'You can only edit your own posts');
 	const normalized = normalizePostContent(rawContent);
 	// what an old client showed for the voice note comes back with the caption it edited
-	const content = post.audio
+	const unvoiced = post.audio
 		? stripFallback(normalized, postFallback(post.audio.duration_ms, post.username, postId))
 		: normalized;
+	// and the line an old client showed for the song
+	const content = post.song ? stripFallback(unvoiced, songFallback(post.song)) : unvoiced;
 	// the same rules as a new post: the text of a poll is its question
 	if (!content && post.poll !== null) fail(400, 'A poll needs a question');
-	if (!content && post.images.length === 0 && !post.gif && !post.audio)
+	if (!content && post.images.length === 0 && !post.gif && !post.audio && !post.song)
 		fail(400, 'Missing content');
 	if (content.length > LIMITS.postContent)
 		fail(400, `Posts can be at most ${LIMITS.postContent} characters`);

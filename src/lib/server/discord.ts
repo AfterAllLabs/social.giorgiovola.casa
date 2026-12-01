@@ -1,5 +1,6 @@
 import sharp from 'sharp';
 import type { Post, QuotedPost } from '#lib/types.js';
+import { songLabel } from '#lib/mediaPreview.js';
 import { getAvatar } from '#lib/utils.js';
 import { DISCORD_WEBHOOK_URL } from '$app/env/private';
 import { PUBLIC_URL } from '$app/env/public';
@@ -29,9 +30,10 @@ const duration = (ms: number) => {
 };
 
 /** Text lines for what a post carries besides its text. */
-function extras(post: Pick<QuotedPost, 'images' | 'gif' | 'audio'>, imageShown: boolean) {
+function extras(post: Pick<QuotedPost, 'images' | 'gif' | 'audio' | 'song'>, imageShown: boolean) {
 	const lines: string[] = [];
 	if (post.audio) lines.push(`🎤 Voice note (${duration(post.audio.duration_ms)})`);
+	if (post.song) lines.push(`${songLabel(post.song)} · [Deezer](${post.song.url})`);
 	const hidden = post.images.length - (imageShown ? 1 : 0);
 	if (hidden > 0)
 		lines.push(`🖼️ ${hidden} ${imageShown ? 'more ' : ''}image${hidden > 1 ? 's' : ''}`);

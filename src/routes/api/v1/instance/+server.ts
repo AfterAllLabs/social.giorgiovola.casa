@@ -5,6 +5,7 @@ import { inviteRequired } from '#lib/server/invites.js';
 import { getMotd } from '#lib/server/motd.js';
 import { membersOnly } from '#lib/server/membersOnly.js';
 import { gifConfig } from '#lib/server/gifs.js';
+import { musicConfig } from '#lib/server/music.js';
 import { LIMITS } from '#lib/server/validation.js';
 import { voiceNotesConfig } from '#lib/server/stagedAudio.js';
 import { version } from '$app/env';
@@ -24,5 +25,7 @@ export const GET: RequestHandler = v1(async ({ locals }) => ({
 	// what clients need to search KLIPY for GIFs themselves, null when GIFs are off
 	gifs: gifConfig(),
 	// voice note uploads and their limits, null when this server can't process them (no ffmpeg)
-	voice_notes: await voiceNotesConfig()
+	voice_notes: await voiceNotesConfig(),
+	// songs from Deezer and their lyrics from LRCLIB, null when songs are off
+	music: musicConfig()
 }));

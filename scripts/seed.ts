@@ -198,16 +198,18 @@ function dm(
 		/** a voice note (audio()), `played` once the recipient listened to it */
 		audio?: string;
 		played?: boolean;
+		/** a song (song()) */
+		song?: string;
 	} = {}
 ) {
 	const images = o.images?.length ? `ARRAY[${o.images.map(q).join(', ')}]` : `'{}'::text[]`;
-	return `INSERT INTO messages (sender_id, recipient_id, content, created_at, read_at, images, image_sizes, reply_to_id, edited_at, audio, audio_played_at) VALUES (${uid(
+	return `INSERT INTO messages (sender_id, recipient_id, content, created_at, read_at, images, image_sizes, reply_to_id, edited_at, audio, audio_played_at, song) VALUES (${uid(
 		from
 	)}, ${uid(to)}, ${q(content)}, ${ago(mins)}, ${
 		o.read ? ago(mins - 1) : 'NULL'
 	}, ${images}, ${sizesOf(o.images)}, ${o.replyTo ?? 'NULL'}, ${
 		o.edited ? ago(mins - 2) : 'NULL'
-	}, ${o.audio ?? 'NULL'}, ${o.played ? ago(mins - 1) : 'NULL'});`;
+	}, ${o.audio ?? 'NULL'}, ${o.played ? ago(mins - 1) : 'NULL'}, ${o.song ?? 'NULL'});`;
 }
 const dmId = (content: string) => `(SELECT id FROM messages WHERE content = ${q(content)})`;
 const dmReact = (user: string, content: string, emoji: string) =>
@@ -269,14 +271,14 @@ function groupMsg(
 	from: string,
 	content: string,
 	mins: number,
-	o: { replyTo?: string; images?: string[]; audio?: string } = {}
+	o: { replyTo?: string; images?: string[]; audio?: string; song?: string } = {}
 ) {
 	const images = o.images?.length ? `ARRAY[${o.images.map(q).join(', ')}]` : `'{}'::text[]`;
-	return `INSERT INTO group_messages (group_id, sender_id, content, created_at, reply_to_id, images, image_sizes, audio) VALUES (${gid(
+	return `INSERT INTO group_messages (group_id, sender_id, content, created_at, reply_to_id, images, image_sizes, audio, song) VALUES (${gid(
 		name
 	)}, ${uid(from)}, ${q(content)}, ${ago(mins)}, ${o.replyTo ?? 'NULL'}, ${images}, ${sizesOf(
 		o.images
-	)}, ${o.audio ?? 'NULL'});`;
+	)}, ${o.audio ?? 'NULL'}, ${o.song ?? 'NULL'});`;
 }
 const groupReact = (name: string, msg: string, user: string, emoji: string) =>
 	`INSERT INTO group_message_reactions (message_id, user_id, emoji) VALUES (${msg}, ${uid(
@@ -451,6 +453,44 @@ function writeVoices() {
 		};
 	}
 }
+
+/**
+ * The song columns hold a snapshot of a Deezer track (Song in src/lib/types.ts). These are real
+ * track ids, written out by hand so the seed needs no network: no cover (the app copies covers
+ * when a track is attached), and the lyrics excerpts are the author's.
+ */
+const SONGS = {
+	hbfs: {
+		provider: 'deezer',
+		id: '3135556',
+		title: 'Harder, Better, Faster, Stronger',
+		artist: 'Daft Punk',
+		album: 'Discovery',
+		duration_ms: 226000,
+		explicit: false,
+		cover: null,
+		url: 'https://www.deezer.com/track/3135556',
+		isrc: 'GBDUW0000059'
+	},
+	crush: {
+		provider: 'deezer',
+		id: '67238732',
+		title: 'Instant Crush (feat. Julian Casablancas)',
+		artist: 'Daft Punk',
+		album: 'Random Access Memories',
+		duration_ms: 337000,
+		explicit: false,
+		cover: null,
+		url: 'https://www.deezer.com/track/67238732',
+		isrc: 'USQX91300105',
+		lyrics: {
+			lines: ["I didn't want to be the one to forget", "I thought of everything I'd never regret"],
+			source: 'author'
+		}
+	}
+} as const;
+/** The song column of a seeded song: with its lyrics excerpt only when `lyrics` says so. */
+const song = (key: keyof typeof SONGS) => `${q(JSON.stringify(SONGS[key]))}::jsonb`;
 
 /** The audio column of a voice note: NULL when it wasn't made. */
 const audio = (key: VoiceKey) => {
@@ -733,6 +773,17 @@ async function seed(db: postgres.Sql) {
 			voicePost('dave', '', 'dave', 33)
 		),
 
+		// song posts: a song with a caption, a lyric card with no text, and a reply
+		`INSERT INTO posts (user_id, content, created_at, song) VALUES (${uid('bob')}, ${q(
+			'on repeat all week'
+		)}, ${ago(55)}, ${song('hbfs')});`,
+		`INSERT INTO posts (user_id, content, created_at, song) VALUES (${uid('carol')}, '', ${ago(
+			52
+		)}, ${song('crush')});`,
+		`INSERT INTO posts (user_id, content, created_at, reply_to, song) VALUES (${uid('dev')}, ${q(
+			'this one, always'
+		)}, ${ago(51)}, ${pid('on repeat all week')}, ${song('crush')});`,
+
 		// --- direct messages ---
 
 		// alice: a short thread, the last one unread by dev
@@ -777,6 +828,9 @@ async function seed(db: postgres.Sql) {
 		dm('grace', 'dev', g7, 30, { replyTo: dmId(g3) }),
 		dm('grace', 'dev', g8, 20, { edited: true }),
 		dmReact('grace', g5, '🔥'),
+		// songs: one with text, one alone
+		dm('grace', 'dev', 'you have to hear this', 12, { song: song('hbfs') }),
+		dm('dev', 'grace', '', 10, { read: true, song: song('crush') }),
 		// voice notes: dev's, played by grace; grace's, not played yet
 		...withVoices(
 			dm('dev', 'grace', '', 25, { read: true, audio: audio('dev'), played: true }),
@@ -812,6 +866,7 @@ async function seed(db: postgres.Sql) {
 		groupReact(W, groupMsgId(W, w3), 'bob', '🎉'),
 		groupReact(W, groupMsgId(W, w3), 'dev', '🎉'),
 		...withVoices(groupMsg(W, 'bob', '', 80, { audio: audio('group') })),
+		groupMsg(W, 'erin', 'saturday soundtrack', 75, { song: song('hbfs') }),
 		// everyone else is caught up
 		...['alice', 'bob', 'carol'].map((u) => groupRead(W, u, 'all')),
 
@@ -866,6 +921,8 @@ async function seed(db: postgres.Sql) {
 		groupRun(R, ['erin'], { from: 21, to: 23, every: 20, endAgo: 60 }),
 
 		// --- invites ---
+		// a song pinned to alice's profile
+		`UPDATE users SET profile_song = ${song('crush')} WHERE username = 'alice';`,
 		`UPDATE users SET invites = 2 WHERE owner_id IS NULL AND banned_at IS NULL;`,
 		`UPDATE users SET invites = 5 WHERE username = 'dev';`,
 		`INSERT INTO invites (code, inviter_id, note, created_at, expires_at) VALUES (${q(

@@ -36,6 +36,8 @@ To customize settings, copy `.env.example` to `.env` (docker compose picks it up
 | `LINK_PREVIEWS_SECRET`               | empty                             | secret shared with the worker, required with `LINK_PREVIEWS=remote`                                                                                                                                                    |
 | `KLIPY_APP_KEY`                      | empty                             | [KLIPY](https://klipy.com) app key that turns on GIFs in posts and messages; empty turns them off (see [GIFs](#gifs)). Public: browsers search KLIPY with it                                                           |
 | `KLIPY_CONTENT_FILTER`               | `medium`                          | KLIPY's content safety level for GIF searches: `off`, `low`, `medium` or `high`                                                                                                                                        |
+| `MUSIC`                              | `on`                              | songs on posts, messages and profiles (Deezer search, covers and 30 second previews): `on` or `off`; see [songs](#songs)                                                                                               |
+| `LYRICS`                             | `on`                              | lyrics excerpts on songs, looked up on [LRCLIB](https://lrclib.net): `on` or `off` (needs `MUSIC`)                                                                                                                     |
 | `FFMPEG_PATH`                        | `ffmpeg`                          | the ffmpeg that transcodes voice notes (ffprobe must be next to it, or on `PATH` with a bare `ffmpeg`); `off`, or ffmpeg missing, turns voice notes off (see [voice notes](#voice-notes)). The Docker image ships both |
 | `CLOUDFLARE_ZONE_ID`                 | empty                             | only for `scripts/migrate-assets.ts --purge`: the Cloudflare zone to purge old URLs from (not read by the app)                                                                                                         |
 | `CLOUDFLARE_API_TOKEN`               | empty                             | only for `scripts/migrate-assets.ts --purge`: an API token with the **Zone > Cache Purge** permission on that zone (not read by the app)                                                                               |
@@ -309,6 +311,18 @@ KLIPY's [integration requirements](https://docs.klipy.com/integration-requiremen
 
 To set it up: create an account on the [KLIPY partner panel](https://partner.klipy.com), create an app key, keep ads turned off (the app doesn't show them) and set any extra content filtering there. A new key is in testing mode, limited to 100 requests an hour for the whole instance; request production access in the partner panel before opening GIFs to everyone. Then set `KLIPY_APP_KEY` (and optionally `KLIPY_CONTENT_FILTER`) in `.env` and restart; no rebuild is needed.
 
+## songs
+
+Posts (replies and quotes too), direct and group messages and profiles can carry a song: a card with the cover, title, artist and album that links to the track on Deezer, with a 30 second preview to play. A song comes with text only: not with images, a GIF, a poll or a voice note. The author can also pick up to 4 lines (300 characters) of the lyrics to show with it. Clients send only the Deezer track id (`{ "song": { "id": "3135556" } }`) and the server builds the song from Deezer's data, so nobody can post a made-up title or cover. Bots may attach songs too. `MUSIC=off` turns it all off, `LYRICS=off` only the lyrics lookup (authors can still type their own lines).
+
+- **Deezer** gives the metadata, covers and previews through its public catalogue API (no key). Browsers can't call it, so search and lookups go through the server (`/api/v1/music/*`, rate limited per profile): readers never contact Deezer, and the server asks for at most a few requests at a time. When Deezer is unreachable or over its quota, the endpoints answer 503 with `Retry-After`. Looked up tracks are cached for a week in the `songs` table and forgotten after a month without use.
+- **Covers are copied** (a small WebP in `/previews/<hash>.webp`, like link preview images), so a post keeps its cover and viewers never load images from Deezer; the first search for something new waits a moment while its covers are copied.
+- **Previews** are Deezer MP3s whose signed URLs expire after about 15 minutes, so they are never stored: a client asks `GET /api/v1/music/tracks/:id/preview` when someone presses play and gets a redirect to a fresh one on `cdnt-preview.dzcdn.net` (the only host `media-src` allows for them). There is no full playback.
+- **Lyrics** come from LRCLIB (free, no key, community database). They are copyrighted, so they only feed the picker (`GET /api/v1/music/tracks/:id/lyrics`, people only, bots are refused, 20 a minute) and only the author's excerpt is stored with a post. A line of the excerpt counts as from LRCLIB (`source: "lrclib"`) when it is a line of the lyrics the server has for the track, else as typed by the author (`"author"`).
+- **Old clients**: without `X-Client-Features: songs` a post or message with a song gets `🎵 Title — Artist <deezer link>` appended to its `content`, in responses and realtime events; push notifications say `🎵 Title — Artist` when there is no text.
+- Deezer's [terms of use](https://developers.deezer.com/termsofuse) (non-commercial use, no local copies of its content, no on-demand streaming, no revenue from it) apply to your instance: read them before running songs for other people. The cards credit Deezer and link to the track.
+- The server identifies itself to Deezer and LRCLIB as `social-instance/<version> (+PUBLIC_URL)` and sends them nothing else about its users.
+
 ## voice notes
 
 Posts (replies and quotes too) and direct and group messages can be voice notes: a recording of up to an hour, with an optional caption but no images, GIF or poll. Recordings are uploaded first (`POST /api/v1/uploads/audio`, or in chunks while recording for long ones) and transcoded by the server with ffmpeg to mono AAC in M4A (48 kHz, 48 kbps, about 0.35 MB a minute), which every browser and phone plays: metadata is stripped, the loudness evened out, trailing silence trimmed, and a 64-bar waveform stored with the note so players can draw it before loading anything. Long recordings are processed in the background; a post or message sent meanwhile is published as soon as its voice note is ready. Voice notes of posts are public `/uploads/<uuid>.m4a` files, those of messages private `/dm-uploads/<uuid>.m4a` ones (like [message images](#message-images)); both are served with HTTP Range support, which iOS needs to play and seek. In direct messages the sender sees when the recipient has played a note. Bots may send voice notes too.
@@ -470,79 +484,79 @@ Everything the web UI does is a documented JSON API under `/api/v1`, and the web
 
 **Instance and signing in**
 
-| method   | path                            | who       |                                                                               |
-| -------- | ------------------------------- | --------- | ----------------------------------------------------------------------------- |
-| `GET`    | `/api/v1/instance`              | public    | message of the day, whether an invite is needed or members only, limits, GIFs |
-| `POST`   | `/api/v1/auth/login`            | public    | `{ username, password, client_name? }` → a `sgu_…` bearer token and `me`      |
-| `POST`   | `/api/v1/auth/register`         | public    | `{ invite_code, email, name, username, password }` → a token, like login      |
-| `GET`    | `/api/v1/invites/:code`         | public    | whether an invite code works, and who it is from (404 when it doesn't)        |
-| `GET`    | `/api/v1/invites/:code/avatar`  | public    | the inviter's picture while the code works, even on a members-only instance   |
-| `POST`   | `/api/v1/auth/passkeys/options` | public    | start a passkey sign-in: WebAuthn options and a `challenge_id`                |
-| `POST`   | `/api/v1/auth/passkeys/login`   | public    | `{ challenge_id, response }` → a token, like login                            |
-| `POST`   | `/api/v1/auth/logout`           | signed in | revoke the token in use                                                       |
-| `GET`    | `/api/v1/auth/sessions`         | account   | browser sessions, app tokens and personal access tokens                       |
-| `DELETE` | `/api/v1/auth/sessions/:id`     | account   | revoke one of them                                                            |
-| `POST`   | `/api/v1/auth/tokens`           | account   | `{ name, current_password, expires_in_days? }` → a personal access token      |
-| `GET`    | `/api/v1/auth/accounts`         | account   | the account with its identities and unread counts                             |
-| `POST`   | `/api/v1/auth/switch`           | account   | `{ username }`: act as the account or one of its identities                   |
+| method   | path                            | who       |                                                                                      |
+| -------- | ------------------------------- | --------- | ------------------------------------------------------------------------------------ |
+| `GET`    | `/api/v1/instance`              | public    | message of the day, whether an invite is needed or members only, limits, GIFs, songs |
+| `POST`   | `/api/v1/auth/login`            | public    | `{ username, password, client_name? }` → a `sgu_…` bearer token and `me`             |
+| `POST`   | `/api/v1/auth/register`         | public    | `{ invite_code, email, name, username, password }` → a token, like login             |
+| `GET`    | `/api/v1/invites/:code`         | public    | whether an invite code works, and who it is from (404 when it doesn't)               |
+| `GET`    | `/api/v1/invites/:code/avatar`  | public    | the inviter's picture while the code works, even on a members-only instance          |
+| `POST`   | `/api/v1/auth/passkeys/options` | public    | start a passkey sign-in: WebAuthn options and a `challenge_id`                       |
+| `POST`   | `/api/v1/auth/passkeys/login`   | public    | `{ challenge_id, response }` → a token, like login                                   |
+| `POST`   | `/api/v1/auth/logout`           | signed in | revoke the token in use                                                              |
+| `GET`    | `/api/v1/auth/sessions`         | account   | browser sessions, app tokens and personal access tokens                              |
+| `DELETE` | `/api/v1/auth/sessions/:id`     | account   | revoke one of them                                                                   |
+| `POST`   | `/api/v1/auth/tokens`           | account   | `{ name, current_password, expires_in_days? }` → a personal access token             |
+| `GET`    | `/api/v1/auth/accounts`         | account   | the account with its identities and unread counts                                    |
+| `POST`   | `/api/v1/auth/switch`           | account   | `{ username }`: act as the account or one of its identities                          |
 
 **You**
 
-| method                    | path                                              | who       |                                                                                         |
-| ------------------------- | ------------------------------------------------- | --------- | --------------------------------------------------------------------------------------- |
-| `GET`                     | `/api/v1/me`                                      | signed in | the profile in use, its account, role, mute state, unread counts and invites            |
-| `PATCH`                   | `/api/v1/me`                                      | signed in | any of `{ name, username, bio, website, email }`; new email: `current_password`         |
-| `PUT` / `DELETE`          | `/api/v1/me/avatar`                               | signed in | set the picture (raw image body) / remove it                                            |
-| `PUT`                     | `/api/v1/me/password`                             | account   | `{ current_password, password }`; signs out every other session                         |
-| `GET`                     | `/api/v1/me/following`                            | signed in | usernames you follow                                                                    |
-| `GET` / `POST`            | `/api/v1/me/gifs/favorites`                       | signed in | your favorite GIFs, newest first / save one `{ gif }`                                   |
-| `DELETE`                  | `/api/v1/me/gifs/favorites/:slug`                 | signed in | remove a favorite GIF                                                                   |
-| `GET`                     | `/api/v1/me/passkeys`                             | account   | your passkeys                                                                           |
-| `POST`                    | `/api/v1/me/passkeys/options`                     | account   | `{ current_password }`: start registering a passkey                                     |
-| `POST`                    | `/api/v1/me/passkeys`                             | account   | `{ challenge_id, name?, response }`: finish registering it                              |
-| `PATCH` / `DELETE`        | `/api/v1/me/passkeys/:id`                         | account   | rename `{ name }` / delete a passkey                                                    |
-| `GET` / `POST`            | `/api/v1/me/identities`                           | account   | your identities and the ones shared with you / create one `{ name, username }`          |
-| `DELETE`                  | `/api/v1/me/identities/:username`                 | account   | delete an identity with its posts                                                       |
-| `POST`                    | `/api/v1/me/identities/:username/members`         | account   | share it with an account `{ username }`                                                 |
-| `DELETE`                  | `/api/v1/me/identities/:username/members/:member` | account   | stop sharing it                                                                         |
-| `POST`                    | `/api/v1/me/identities/:username/leave`           | account   | give back an identity shared with you                                                   |
-| `GET` / `POST`            | `/api/v1/me/bots`                                 | account   | your bots / create one `{ name, username }` (token shown once)                          |
-| `GET` / `POST`            | `/api/v1/me/invites`                              | account   | your invites (held, out, available) and codes / turn one into a code `{ note? }`        |
-| `DELETE`                  | `/api/v1/me/invites/:id`                          | account   | revoke a pending code; the invite comes back                                            |
-| `PATCH` / `DELETE`        | `/api/v1/me/bots/:username`                       | account   | edit a bot `{ name, username, bio, website }` / delete it                               |
-| `PUT` / `DELETE`          | `/api/v1/me/bots/:username/avatar`                | account   | set / remove a bot's picture                                                            |
-| `POST`                    | `/api/v1/me/bots/:username/token`                 | account   | a new token for the bot, the old one stops working                                      |
-| `GET` / `POST` / `DELETE` | `/api/v1/push`                                    | account   | VAPID key / save `{ endpoint, keys }` / remove `{ endpoint }` a web push subscription   |
-| `POST` / `DELETE`         | `/api/v1/push/devices`                            | account   | register `{ platform: "android", token }` / remove `{ token }` a phone of the app (FCM) |
+| method                    | path                                              | who       |                                                                                               |
+| ------------------------- | ------------------------------------------------- | --------- | --------------------------------------------------------------------------------------------- |
+| `GET`                     | `/api/v1/me`                                      | signed in | the profile in use, its account, role, mute state, unread counts and invites                  |
+| `PATCH`                   | `/api/v1/me`                                      | signed in | any of `{ name, username, bio, website, email, profile_song }`; new email: `current_password` |
+| `PUT` / `DELETE`          | `/api/v1/me/avatar`                               | signed in | set the picture (raw image body) / remove it                                                  |
+| `PUT`                     | `/api/v1/me/password`                             | account   | `{ current_password, password }`; signs out every other session                               |
+| `GET`                     | `/api/v1/me/following`                            | signed in | usernames you follow                                                                          |
+| `GET` / `POST`            | `/api/v1/me/gifs/favorites`                       | signed in | your favorite GIFs, newest first / save one `{ gif }`                                         |
+| `DELETE`                  | `/api/v1/me/gifs/favorites/:slug`                 | signed in | remove a favorite GIF                                                                         |
+| `GET`                     | `/api/v1/me/passkeys`                             | account   | your passkeys                                                                                 |
+| `POST`                    | `/api/v1/me/passkeys/options`                     | account   | `{ current_password }`: start registering a passkey                                           |
+| `POST`                    | `/api/v1/me/passkeys`                             | account   | `{ challenge_id, name?, response }`: finish registering it                                    |
+| `PATCH` / `DELETE`        | `/api/v1/me/passkeys/:id`                         | account   | rename `{ name }` / delete a passkey                                                          |
+| `GET` / `POST`            | `/api/v1/me/identities`                           | account   | your identities and the ones shared with you / create one `{ name, username }`                |
+| `DELETE`                  | `/api/v1/me/identities/:username`                 | account   | delete an identity with its posts                                                             |
+| `POST`                    | `/api/v1/me/identities/:username/members`         | account   | share it with an account `{ username }`                                                       |
+| `DELETE`                  | `/api/v1/me/identities/:username/members/:member` | account   | stop sharing it                                                                               |
+| `POST`                    | `/api/v1/me/identities/:username/leave`           | account   | give back an identity shared with you                                                         |
+| `GET` / `POST`            | `/api/v1/me/bots`                                 | account   | your bots / create one `{ name, username }` (token shown once)                                |
+| `GET` / `POST`            | `/api/v1/me/invites`                              | account   | your invites (held, out, available) and codes / turn one into a code `{ note? }`              |
+| `DELETE`                  | `/api/v1/me/invites/:id`                          | account   | revoke a pending code; the invite comes back                                                  |
+| `PATCH` / `DELETE`        | `/api/v1/me/bots/:username`                       | account   | edit a bot `{ name, username, bio, website }` / delete it                                     |
+| `PUT` / `DELETE`          | `/api/v1/me/bots/:username/avatar`                | account   | set / remove a bot's picture                                                                  |
+| `POST`                    | `/api/v1/me/bots/:username/token`                 | account   | a new token for the bot, the old one stops working                                            |
+| `GET` / `POST` / `DELETE` | `/api/v1/push`                                    | account   | VAPID key / save `{ endpoint, keys }` / remove `{ endpoint }` a web push subscription         |
+| `POST` / `DELETE`         | `/api/v1/push/devices`                            | account   | register `{ platform: "android", token }` / remove `{ token }` a phone of the app (FCM)       |
 
 **Timeline and posts**
 
-| method                     | path                                           | who                               |                                                                                                                   |
-| -------------------------- | ---------------------------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `GET`                      | `/api/v1/timeline?feed=all\|following`         | public / signed in                | the home timeline (following brings in regiorgs; all says who regiorged)                                          |
-| `GET`                      | `/api/v1/timeline/pinned`                      | public                            | posts staff pinned above the timeline                                                                             |
-| `POST`                     | `/api/v1/posts`                                | not muted                         | `{ content, uploads?, gif?, audio?, reply_to?, quote_of?, poll? }` (202 while its voice note is still processing) |
-| `GET` / `PATCH` / `DELETE` | `/api/v1/posts/:id`                            | public / author / author or staff | read / edit the text `{ content }` (new mentions notify) / delete                                                 |
-| `GET`                      | `/api/v1/posts/:id/image`                      | public                            | shareable PNG card of the post with the SGC logo and branding                                                     |
-| `GET`                      | `/api/v1/posts/:id/replies`                    | public                            | replies, ratioing ones first                                                                                      |
-| `GET`                      | `/api/v1/posts/:id/ancestors`                  | public                            | the thread above a reply, root first (`?limit=` up to 50)                                                         |
-| `GET`                      | `/api/v1/posts/:id/viewers`                    | account                           | for each of your profiles: liked, regiorged, follows the author (404 when you can't see the post)                 |
-| `GET`                      | `/api/v1/posts/:id/likes`                      | public                            | who liked it                                                                                                      |
-| `GET`                      | `/api/v1/posts/:id/regiorgs`                   | public                            | who regiorged it                                                                                                  |
-| `GET`                      | `/api/v1/posts/:id/quotes`                     | public                            | quotes of it                                                                                                      |
-| `PUT` / `DELETE`           | `/api/v1/posts/:id/like`                       | signed in                         | like / unlike                                                                                                     |
-| `PUT` / `DELETE`           | `/api/v1/posts/:id/regiorg`                    | signed in                         | regiorgio / undo                                                                                                  |
-| `PUT`                      | `/api/v1/posts/:id/vote`                       | signed in                         | vote `{ option }`                                                                                                 |
-| `PUT` / `DELETE`           | `/api/v1/posts/:id/pin`                        | author                            | pin to / unpin from your profile                                                                                  |
-| `PUT` / `DELETE`           | `/api/v1/posts/:id/timeline-pin`               | staff                             | pin above / unpin from the home timeline                                                                          |
-| `POST`                     | `/api/v1/posts/:id/seen`                       | signed in                         | mark its mention, reply, quote and ratio notifications read                                                       |
-| `POST`                     | `/api/v1/uploads`                              | not muted                         | upload an image (raw body) for a post or message → `{ id }`                                                       |
-| `DELETE`                   | `/api/v1/uploads/:id`                          | signed in                         | drop an unused upload (an image, a voice note or its session)                                                     |
-| `POST`                     | `/api/v1/uploads/audio`                        | not muted (bots too)              | upload a voice note (raw body, up to an hour) → `{ id, status, duration_ms, waveform }`                           |
-| `POST`                     | `/api/v1/uploads/audio/sessions`               | not muted (bots too)              | open a chunked voice note upload                                                                                  |
-| `PUT`                      | `/api/v1/uploads/audio/sessions/:id/chunks/:n` | uploader                          | chunk `n` (raw bytes, up to 5 MB), idempotent                                                                     |
-| `POST`                     | `/api/v1/uploads/audio/sessions/:id/complete`  | uploader                          | `{ chunks }`: join and process them                                                                               |
-| `GET`                      | `/api/v1/uploads/audio/:id`                    | uploader                          | status: receiving, processing, ready, failed or sent                                                              |
+| method                     | path                                           | who                               |                                                                                                                          |
+| -------------------------- | ---------------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `GET`                      | `/api/v1/timeline?feed=all\|following`         | public / signed in                | the home timeline (following brings in regiorgs; all says who regiorged)                                                 |
+| `GET`                      | `/api/v1/timeline/pinned`                      | public                            | posts staff pinned above the timeline                                                                                    |
+| `POST`                     | `/api/v1/posts`                                | not muted                         | `{ content, uploads?, gif?, audio?, song?, reply_to?, quote_of?, poll? }` (202 while its voice note is still processing) |
+| `GET` / `PATCH` / `DELETE` | `/api/v1/posts/:id`                            | public / author / author or staff | read / edit the text `{ content }` (new mentions notify) / delete                                                        |
+| `GET`                      | `/api/v1/posts/:id/image`                      | public                            | shareable PNG card of the post with the SGC logo and branding                                                            |
+| `GET`                      | `/api/v1/posts/:id/replies`                    | public                            | replies, ratioing ones first                                                                                             |
+| `GET`                      | `/api/v1/posts/:id/ancestors`                  | public                            | the thread above a reply, root first (`?limit=` up to 50)                                                                |
+| `GET`                      | `/api/v1/posts/:id/viewers`                    | account                           | for each of your profiles: liked, regiorged, follows the author (404 when you can't see the post)                        |
+| `GET`                      | `/api/v1/posts/:id/likes`                      | public                            | who liked it                                                                                                             |
+| `GET`                      | `/api/v1/posts/:id/regiorgs`                   | public                            | who regiorged it                                                                                                         |
+| `GET`                      | `/api/v1/posts/:id/quotes`                     | public                            | quotes of it                                                                                                             |
+| `PUT` / `DELETE`           | `/api/v1/posts/:id/like`                       | signed in                         | like / unlike                                                                                                            |
+| `PUT` / `DELETE`           | `/api/v1/posts/:id/regiorg`                    | signed in                         | regiorgio / undo                                                                                                         |
+| `PUT`                      | `/api/v1/posts/:id/vote`                       | signed in                         | vote `{ option }`                                                                                                        |
+| `PUT` / `DELETE`           | `/api/v1/posts/:id/pin`                        | author                            | pin to / unpin from your profile                                                                                         |
+| `PUT` / `DELETE`           | `/api/v1/posts/:id/timeline-pin`               | staff                             | pin above / unpin from the home timeline                                                                                 |
+| `POST`                     | `/api/v1/posts/:id/seen`                       | signed in                         | mark its mention, reply, quote and ratio notifications read                                                              |
+| `POST`                     | `/api/v1/uploads`                              | not muted                         | upload an image (raw body) for a post or message → `{ id }`                                                              |
+| `DELETE`                   | `/api/v1/uploads/:id`                          | signed in                         | drop an unused upload (an image, a voice note or its session)                                                            |
+| `POST`                     | `/api/v1/uploads/audio`                        | not muted (bots too)              | upload a voice note (raw body, up to an hour) → `{ id, status, duration_ms, waveform }`                                  |
+| `POST`                     | `/api/v1/uploads/audio/sessions`               | not muted (bots too)              | open a chunked voice note upload                                                                                         |
+| `PUT`                      | `/api/v1/uploads/audio/sessions/:id/chunks/:n` | uploader                          | chunk `n` (raw bytes, up to 5 MB), idempotent                                                                            |
+| `POST`                     | `/api/v1/uploads/audio/sessions/:id/complete`  | uploader                          | `{ chunks }`: join and process them                                                                                      |
+| `GET`                      | `/api/v1/uploads/audio/:id`                    | uploader                          | status: receiving, processing, ready, failed or sent                                                                     |
 
 **People, search and notifications**
 
@@ -574,31 +588,41 @@ Read notifications are deleted by an hourly sweep once they are 6 months old. Un
 
 **Messages and groups**
 
-| method             | path                                                    | who                   |                                                                                                          |
-| ------------------ | ------------------------------------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------- |
-| `GET`              | `/api/v1/conversations`                                 | signed in             | direct conversations and groups, with unread messages and reactions                                      |
-| `GET`              | `/api/v1/share-targets`                                 | signed in             | where a post can be shared                                                                               |
-| `GET`              | `/api/v1/conversations/:username`                       | signed in             | peer, blocks, mute state and first unread message                                                        |
-| `GET` / `POST`     | `/api/v1/conversations/:username/messages`              | signed in / not muted | messages, oldest first (`cursor` for older) / send `{ content, uploads?, gif?, audio?, reply_to? }`      |
-| `POST`             | `/api/v1/conversations/:username/messages/:id/played`   | recipient             | mark a voice note you received as played (idempotent)                                                    |
-| `PATCH` / `DELETE` | `/api/v1/conversations/:username/messages/:id`          | sender                | edit your message `{ content }` (within an hour) / delete it                                             |
-| `PUT` / `DELETE`   | `/api/v1/conversations/:username/messages/:id/reaction` | signed in             | react `{ emoji }` / remove it                                                                            |
-| `POST`             | `/api/v1/conversations/:username/read`                  | signed in             | mark messages and reactions to yours read                                                                |
-| `PUT` / `DELETE`   | `/api/v1/conversations/:username/mute`                  | signed in             | mute / unmute                                                                                            |
-| `POST`             | `/api/v1/conversations/:username/typing`                | signed in             | typing indicator; `{ action: "recording" }` while recording a voice note                                 |
-| `GET` / `POST`     | `/api/v1/groups`                                        | signed in / not muted | your groups / create `{ name, members }`                                                                 |
-| `GET` / `PATCH`    | `/api/v1/groups/:id`                                    | member                | name, owner, members, first unread message / rename `{ name }`                                           |
-| `GET` / `POST`     | `/api/v1/groups/:id/messages`                           | member                | messages and events / send, like direct messages                                                         |
-| `PATCH` / `DELETE` | `/api/v1/groups/:id/messages/:messageId`                | sender                | edit your message `{ content }` (within an hour) / delete it                                             |
-| `PUT` / `DELETE`   | `/api/v1/groups/:id/messages/:messageId/reaction`       | member                | react / remove it                                                                                        |
-| `POST`             | `/api/v1/groups/:id/read`                               | member                | mark messages and reactions to yours read                                                                |
-| `PUT` / `DELETE`   | `/api/v1/groups/:id/mute`                               | member                | mute / unmute                                                                                            |
-| `POST`             | `/api/v1/groups/:id/members`                            | member                | add `{ usernames }`                                                                                      |
-| `DELETE`           | `/api/v1/groups/:id/members/:username`                  | owner (or yourself)   | remove someone, or leave                                                                                 |
-| `POST`             | `/api/v1/groups/:id/leave`                              | member                | leave                                                                                                    |
-| `POST`             | `/api/v1/groups/:id/typing`                             | member                | typing indicator; `{ action: "recording" }` while recording a voice note                                 |
-| `GET`              | `/dm-uploads/:file`                                     | in the conversation   | a message image or voice note (private caching, HTTP Range); 404 missing or not yours, 401 invalid token |
-| `GET`              | `/previews/:file`                                       | anyone                | a link preview image (the `image` of a `link_preview`), WebP, immutable                                  |
+| method             | path                                                    | who                   |                                                                                                            |
+| ------------------ | ------------------------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `GET`              | `/api/v1/conversations`                                 | signed in             | direct conversations and groups, with unread messages and reactions                                        |
+| `GET`              | `/api/v1/share-targets`                                 | signed in             | where a post can be shared                                                                                 |
+| `GET`              | `/api/v1/conversations/:username`                       | signed in             | peer, blocks, mute state and first unread message                                                          |
+| `GET` / `POST`     | `/api/v1/conversations/:username/messages`              | signed in / not muted | messages, oldest first (`cursor` for older) / send `{ content, uploads?, gif?, audio?, song?, reply_to? }` |
+| `POST`             | `/api/v1/conversations/:username/messages/:id/played`   | recipient             | mark a voice note you received as played (idempotent)                                                      |
+| `PATCH` / `DELETE` | `/api/v1/conversations/:username/messages/:id`          | sender                | edit your message `{ content }` (within an hour) / delete it                                               |
+| `PUT` / `DELETE`   | `/api/v1/conversations/:username/messages/:id/reaction` | signed in             | react `{ emoji }` / remove it                                                                              |
+| `POST`             | `/api/v1/conversations/:username/read`                  | signed in             | mark messages and reactions to yours read                                                                  |
+| `PUT` / `DELETE`   | `/api/v1/conversations/:username/mute`                  | signed in             | mute / unmute                                                                                              |
+| `POST`             | `/api/v1/conversations/:username/typing`                | signed in             | typing indicator; `{ action: "recording" }` while recording a voice note                                   |
+| `GET` / `POST`     | `/api/v1/groups`                                        | signed in / not muted | your groups / create `{ name, members }`                                                                   |
+| `GET` / `PATCH`    | `/api/v1/groups/:id`                                    | member                | name, owner, members, first unread message / rename `{ name }`                                             |
+| `GET` / `POST`     | `/api/v1/groups/:id/messages`                           | member                | messages and events / send, like direct messages                                                           |
+| `PATCH` / `DELETE` | `/api/v1/groups/:id/messages/:messageId`                | sender                | edit your message `{ content }` (within an hour) / delete it                                               |
+| `PUT` / `DELETE`   | `/api/v1/groups/:id/messages/:messageId/reaction`       | member                | react / remove it                                                                                          |
+| `POST`             | `/api/v1/groups/:id/read`                               | member                | mark messages and reactions to yours read                                                                  |
+| `PUT` / `DELETE`   | `/api/v1/groups/:id/mute`                               | member                | mute / unmute                                                                                              |
+| `POST`             | `/api/v1/groups/:id/members`                            | member                | add `{ usernames }`                                                                                        |
+| `DELETE`           | `/api/v1/groups/:id/members/:username`                  | owner (or yourself)   | remove someone, or leave                                                                                   |
+| `POST`             | `/api/v1/groups/:id/leave`                              | member                | leave                                                                                                      |
+| `POST`             | `/api/v1/groups/:id/typing`                             | member                | typing indicator; `{ action: "recording" }` while recording a voice note                                   |
+| `GET`              | `/dm-uploads/:file`                                     | in the conversation   | a message image or voice note (private caching, HTTP Range); 404 missing or not yours, 401 invalid token   |
+| `GET`              | `/previews/:file`                                       | anyone                | a link preview image (the `image` of a `link_preview`), WebP, immutable                                    |
+
+**Songs**
+
+| method | path                                | who                 |                                                                                                |
+| ------ | ----------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------- |
+| `GET`  | `/api/v1/music/search?q=&limit=`    | signed in           | search Deezer for tracks: `{ items, next_cursor }`, 30 a minute                                |
+| `GET`  | `/api/v1/music/tracks/:id`          | signed in           | one track by Deezer id                                                                         |
+| `GET`  | `/api/v1/music/tracks/resolve?url=` | signed in           | the track a deezer.com / link.deezer.com link points to                                        |
+| `GET`  | `/api/v1/music/tracks/:id/preview`  | anyone who can read | 302 to a fresh 30 second MP3 preview (signed URLs expire in ~15 minutes); 404 when it has none |
+| `GET`  | `/api/v1/music/tracks/:id/lyrics`   | signed in, not bots | the lyrics LRCLIB has, for the picker only: `{ plain, synced }`; 20 a minute                   |
 
 **Moderation and realtime**
 

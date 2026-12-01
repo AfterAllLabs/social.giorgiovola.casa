@@ -13,7 +13,8 @@ import { checkStagedAudio, parseAudioId } from './stagedAudio.js';
 import { hit, isLimited } from './ratelimit.js';
 import { LIMITS, parseId } from './validation.js';
 import { parseGif } from './gifs.js';
-import type { Gif } from '#lib/types.js';
+import { parseSong } from './music.js';
+import type { Gif, Song } from '#lib/types.js';
 
 /** Shared by direct and group messages: reading the body, validating it and saving its images. */
 
@@ -54,10 +55,15 @@ export type MessageBody = {
 	gif: Gif | null;
 	/** the id of a staged voice note (api/uploads/audio), with nothing else but a caption */
 	audio: string | null;
+	/** a Deezer song, with nothing else but text */
+	song: Song | null;
 };
 
 /** Multipart when the message has images, plain JSON otherwise. */
-export async function readMessageBody(request: Request): Promise<MessageBody | Response> {
+export async function readMessageBody(
+	request: Request,
+	userId: number
+): Promise<MessageBody | Response> {
 	if (request.headers.get('content-type')?.startsWith('multipart/form-data')) {
 		let form: FormData;
 		try {
@@ -74,7 +80,8 @@ export async function readMessageBody(request: Request): Promise<MessageBody | R
 			files: form.getAll('images').filter((f): f is File => f instanceof File && f.size > 0),
 			uploads,
 			gif: parseGif(form.get('gif')) ?? null,
-			audio: parseAudioId(form.get('audio'))
+			audio: parseAudioId(form.get('audio')),
+			song: (await parseSong(form.get('song'), userId)) ?? null
 		};
 	}
 	const fields = await readJson(request);
@@ -86,7 +93,8 @@ export async function readMessageBody(request: Request): Promise<MessageBody | R
 		files: [],
 		uploads,
 		gif: parseGif(fields.gif) ?? null,
-		audio: parseAudioId(fields.audio)
+		audio: parseAudioId(fields.audio),
+		song: (await parseSong(fields.song, userId)) ?? null
 	};
 }
 
@@ -105,14 +113,19 @@ export const hasImages = (body: MessageBody) => body.files.length + body.uploads
 
 /** The error to send back for a message that can't be sent as is, or null. */
 export function checkMessage(body: MessageBody, userId: number): Response | null {
-	const { content, files, uploads, gif, audio } = body;
-	if (!content && !gif && !audio && !hasImages(body))
+	const { content, files, uploads, gif, audio, song } = body;
+	if (!content && !gif && !audio && !song && !hasImages(body))
 		return new Response('Missing content', { status: 400 });
 	if (gif && hasImages(body)) {
 		return new Response('A message can have a GIF or images, not both', { status: 400 });
 	}
 	if (audio && (gif || hasImages(body))) {
 		return new Response("A voice note can't have images or a GIF: only a caption", {
+			status: 400
+		});
+	}
+	if (song && (gif || audio || hasImages(body))) {
+		return new Response("A song can't have images, a GIF or a voice note: only text", {
 			status: 400
 		});
 	}

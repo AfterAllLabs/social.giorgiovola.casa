@@ -2,6 +2,10 @@
 export const mediaPreview = (m: { images: number; gif: boolean }) =>
 	m.gif ? '🎞️ GIF' : m.images > 0 ? '📷 Photo' : '';
 
+/** A song in previews and pushes: `🎵 Title — Artist`. */
+export const songLabel = (song: { title: string; artist: string }) =>
+	`🎵 ${song.title} — ${song.artist}`;
+
 /** A length as m:ss (an hour is 60:00). */
 export function formatDuration(ms: number) {
 	const seconds = Math.max(0, Math.round(ms / 1000));
@@ -18,4 +22,9 @@ export const messagePreview = (m: {
 	images: number;
 	gif: boolean;
 	audio_ms?: number | null;
-}) => (m.audio_ms != null ? audioPreview(m.audio_ms, m.content) : m.content || mediaPreview(m));
+	/** the title of its song, when it has one */
+	song_title?: string | null;
+}) =>
+	m.audio_ms != null
+		? audioPreview(m.audio_ms, m.content)
+		: m.content || (m.song_title ? `🎵 ${m.song_title}` : mediaPreview(m));
