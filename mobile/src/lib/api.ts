@@ -35,10 +35,11 @@ type Options = {
 };
 
 /**
- * What this build supports, sent with every request: without `voice-notes` the server fills the
- * text of voice notes with a fallback for builds that can't play them (/api.txt).
+ * What this build supports, sent with every request: without `voice-notes` or `songs` the server
+ * fills the text of voice notes and songs with a fallback for builds that can't show them
+ * (/api.txt). No spaces: it is also a query parameter (the event stream).
  */
-export const CLIENT_FEATURES = 'voice-notes';
+export const CLIENT_FEATURES = 'voice-notes,songs';
 
 /** Calls /api/v1/<path>. Throws ApiError with the server's message. */
 export async function api<T = unknown>(path: string, options: Options = {}): Promise<T> {

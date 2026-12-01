@@ -28,6 +28,36 @@ export type VoiceNote = {
 	size: number;
 };
 
+/** the excerpt of a song's lyrics the author chose to show on its card (a "lyric card") */
+export type SongLyrics = {
+	/** at most 4 lines and 300 characters in all */
+	lines: string[];
+	/** lrclib: from LRCLIB's lyrics of the track; author: typed or changed by the author */
+	source: 'lrclib' | 'author';
+};
+
+/**
+ * A song from Deezer attached to a post or message: a snapshot from when it was attached. No
+ * preview URL (they expire): ask GET /music/tracks/:id/preview when it is played.
+ */
+export type Song = {
+	provider: 'deezer';
+	/** Deezer's track id */
+	id: string;
+	title: string;
+	artist: string;
+	album: string | null;
+	duration_ms: number;
+	explicit: boolean;
+	/** the server's copy of the cover (/previews/<hash>.webp), null when the track has none */
+	cover: string | null;
+	/** the track on deezer.com */
+	url: string;
+	isrc: string | null;
+	/** missing when the author chose none */
+	lyrics?: SongLyrics;
+};
+
 export type QuotedPost = {
 	id: number;
 	user: User;
@@ -38,6 +68,8 @@ export type QuotedPost = {
 	gif?: Gif | null;
 	/** a voice note (the content is its caption); missing on older servers */
 	audio?: VoiceNote | null;
+	/** a song; null or missing when there is none */
+	song?: Song | null;
 	created_at: string;
 	is_quote: boolean;
 };
@@ -68,6 +100,8 @@ export type Post = {
 	gif: Gif | null;
 	/** a voice note (the content is its caption); missing on older servers */
 	audio?: VoiceNote | null;
+	/** a song; null or missing when there is none */
+	song?: Song | null;
 	created_at: string;
 	edited_at: string | null;
 	likes: number;
@@ -188,6 +222,8 @@ export type Instance = {
 	gifs: GifConfig | null;
 	/** null (or missing, older servers) when the server can't take voice notes: no microphone */
 	voice_notes?: VoiceNoteLimits | null;
+	/** null (or missing, older servers) when songs are off */
+	music?: { provider: 'deezer'; previews: boolean; lyrics: boolean } | null;
 };
 
 export type VoiceNoteLimits = {
@@ -218,6 +254,8 @@ export type MessageReplyTo = {
 	gif: boolean;
 	/** its voice note's length, if it has one */
 	audio_ms?: number | null;
+	/** its song, if it has one */
+	song?: Pick<Song, 'title' | 'artist'> | null;
 };
 
 export type Reaction = { emoji: string; username: string; name: string; avatar: string | null };
@@ -234,6 +272,8 @@ export type Message = {
 	gif: Gif | null;
 	/** a voice note (the content is its caption); missing on older servers */
 	audio?: VoiceNote | null;
+	/** a song; null or missing when there is none */
+	song?: Song | null;
 	/** direct messages: when the recipient first played the voice note, null until then */
 	audio_played_at?: string | null;
 	created_at: string;

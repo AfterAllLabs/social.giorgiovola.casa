@@ -103,3 +103,7 @@ export function duration(seconds: number) {
 
 /** What stands for a voice note without its caption: `🎤 Voice message (0:42)`. */
 export const voicePreview = (ms: number) => `🎤 Voice message (${duration(ms / 1000)})`;
+
+/** A song in one line, for quotes, replies and previews: `🎵 Title — Artist`. */
+export const songLabel = (song: { title: string; artist: string }) =>
+	`🎵 ${song.title} — ${song.artist}`;

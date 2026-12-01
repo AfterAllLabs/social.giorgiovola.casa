@@ -30,6 +30,7 @@ import { useDoubleTapLike } from './DoubleTapLike';
 import { GifMedia, ImageGrid, LinkPreviewCard, QuoteCard } from './media';
 import { confirm, showMenu, toast } from './overlays';
 import { RichText } from './RichText';
+import { SongCard } from './SongCard';
 import { Avatar, IconButton, Txt } from './ui';
 import { VoiceNotePlayer } from './voice';
 
@@ -230,6 +231,7 @@ export const PostCard = memo(function PostCard({ post, detail, hideReplyTo }: Pr
 				onTap={doubleTap.tap}
 			/>
 			{post.gif ? <GifMedia gif={post.gif} /> : null}
+			{post.song ? <SongCard song={post.song} user={post.user} href={`/post/${post.id}`} /> : null}
 			{post.poll ? <PollCard poll={post.poll} onVote={(option) => vote(post, option, as)} /> : null}
 			{post.quote ? <QuoteCard quote={post.quote} viewable={!!detail} /> : null}
 			{!post.quote && post.linked_post ? (

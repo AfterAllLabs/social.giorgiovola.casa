@@ -24,6 +24,8 @@ import { duration } from '@/lib/format';
 import { colors, TAB_BAR_HEIGHT } from '@/lib/theme';
 import type { VoiceNote } from '@/lib/types';
 import {
+	isCurrent,
+	lengthOf,
 	nextRate,
 	pause,
 	play,
@@ -35,8 +37,10 @@ import {
 	stop,
 	toggle,
 	useVoice,
-	type Track
+	type TrackInfo,
+	type VoiceTrack
 } from '@/lib/voicePlayer';
+import { SongCover } from './SongCard';
 import { Avatar, IconButton, Txt } from './ui';
 
 export const BAR = 2;
@@ -122,7 +126,7 @@ const tick = () => {
 type PlayerProps = {
 	note: VoiceNote;
 	/** who and where, for the lock screen and the now playing bar */
-	track: Omit<Track, 'note'>;
+	track: TrackInfo;
 	/** smaller, for quotes */
 	compact?: boolean;
 	/** the recipient hasn't played it yet (a dot) */
@@ -148,14 +152,14 @@ export function VoiceNotePlayer({
 }: PlayerProps) {
 	const url = note.url;
 	const total = note.duration_ms / 1000;
-	const active = useVoice((s) => s.track?.note.url === url);
-	const playing = useVoice((s) => s.track?.note.url === url && s.playing);
-	const loading = useVoice((s) => s.track?.note.url === url && s.loading);
+	const active = useVoice((s) => isCurrent(s, url));
+	const playing = useVoice((s) => isCurrent(s, url) && s.playing);
+	const loading = useVoice((s) => isCurrent(s, url) && s.loading);
 	const position = useVoice((s) => positionOf(s, url));
 	const rate = useVoice((s) => s.rate);
-	const failed = useVoice((s) => (s.track?.note.url === url ? s.error : null));
+	const failed = useVoice((s) => (isCurrent(s, url) ? s.error : null));
 
-	const full: Track = { ...track, note };
+	const full: VoiceTrack = { ...track, note };
 	const fullRef = useRef(full);
 	fullRef.current = full;
 
@@ -366,11 +370,16 @@ export function NowPlayingBar({
 	const loading = useVoice((s) => s.loading);
 	const position = useVoice((s) => Math.floor(s.position));
 	if (!track || (hideHref && track.href === hideHref)) return null;
-	const total = track.note.duration_ms / 1000;
+	const total = lengthOf(track);
+	const song = track.song;
 	return (
 		<Pressable
 			accessibilityRole="button"
-			accessibilityLabel={`Now playing: voice note from ${track.title}`}
+			accessibilityLabel={
+				song
+					? `Now playing: ${song.title} by ${song.artist}`
+					: `Now playing: voice note from ${track.title}`
+			}
 			accessibilityHint={track.href ? 'Opens where it was sent' : undefined}
 			onPress={() => track.href && router.push(track.href as never)}
 			style={[
@@ -389,17 +398,19 @@ export function NowPlayingBar({
 				style
 			]}
 		>
-			{track.user ? (
+			{song ? (
+				<SongCover song={song} size={28} />
+			) : track.user ? (
 				<Avatar user={track.user} size={28} />
 			) : (
 				<Mic size={20} color={colors.accent} />
 			)}
 			<View style={{ flex: 1 }}>
 				<Txt size={14} bold numberOfLines={1}>
-					{track.title}
+					{song ? song.title : track.title}
 				</Txt>
 				<Txt size={12} muted numberOfLines={1} style={{ fontVariant: ['tabular-nums'] }}>
-					{track.subtitle ? `${track.subtitle} · ` : ''}
+					{song ? `${song.artist} · ` : track.subtitle ? `${track.subtitle} · ` : ''}
 					{duration(position)} / {duration(total)}
 				</Txt>
 			</View>

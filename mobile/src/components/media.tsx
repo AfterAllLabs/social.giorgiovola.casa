@@ -10,6 +10,7 @@ import { colors } from '@/lib/theme';
 import type { Gif, ImageSize, LinkPreview, QuotedPost } from '@/lib/types';
 import { viewImages } from './overlays';
 import { openLink, RichText } from './RichText';
+import { SongLine } from './SongCard';
 import { Avatar, Txt } from './ui';
 import { VoiceNotePlayer } from './voice';
 
@@ -253,6 +254,7 @@ export function QuoteCard({
 					track={{ title: quote.user.name, user: quote.user, href: `/post/${quote.id}` }}
 				/>
 			) : null}
+			{quote.song ? <SongLine song={quote.song} /> : null}
 			{quote.is_quote ? (
 				<Txt size={13} muted>
 					Quotes another post

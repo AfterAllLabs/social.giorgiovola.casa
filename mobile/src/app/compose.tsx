@@ -28,7 +28,7 @@ import { ComposerRecorder } from '@/components/VoiceRecorder';
 import { useAsParam } from '@/lib/actAs';
 import { api, auth, errorMessage } from '@/lib/api';
 import { emit, useBus } from '@/lib/bus';
-import { voicePreview } from '@/lib/format';
+import { songLabel, voicePreview } from '@/lib/format';
 import {
 	isEmptyDraft,
 	loadDraft,
@@ -320,6 +320,8 @@ export default function Compose() {
 							? `: ${target.content.slice(0, 140)}`
 							: target.audio
 							? `: ${voicePreview(target.audio.duration_ms)}`
+							: target.song
+							? `: ${songLabel(target.song)}`
 							: ''}
 					</Txt>
 				) : null}
