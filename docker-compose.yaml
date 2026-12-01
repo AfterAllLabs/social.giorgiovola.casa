@@ -38,6 +38,9 @@ x-web: &web
     # GIFs from KLIPY (README: GIFs)
     KLIPY_APP_KEY: ${KLIPY_APP_KEY:-}
     KLIPY_CONTENT_FILTER: ${KLIPY_CONTENT_FILTER:-}
+    # songs from Deezer, lyrics from LRCLIB (README: songs)
+    MUSIC: ${MUSIC:-}
+    LYRICS: ${LYRICS:-}
   volumes:
     - avatars:/app/static/avatars
     - uploads:/app/static/uploads

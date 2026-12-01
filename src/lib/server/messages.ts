@@ -1,6 +1,14 @@
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import { db, blocks, dm_mutes, messages, users } from './db/index.js';
-import type { ChatMessage, ChatPeer, Conversation, Gif, ImageSize, VoiceNote } from '#lib/types.js';
+import type {
+	ChatMessage,
+	ChatPeer,
+	Conversation,
+	Gif,
+	ImageSize,
+	Song,
+	VoiceNote
+} from '#lib/types.js';
 import type { StoredImage } from './images.js';
 import { messagePreview } from '#lib/mediaPreview.js';
 import { filesOf } from './images.js';
@@ -8,7 +16,7 @@ import { linkedPosts } from './linkedPosts.js';
 import { unreadGroupCount } from './groups.js';
 import { markDirectReactionsRead, withRepliesAndReactions } from './messageReactions.js';
 import { EDIT_INTERVAL, editable } from '#lib/messageEdits.js';
-import { messageFallback, stripFallback } from './voiceFallback.js';
+import { messageFallback, songFallback, stripFallback } from './voiceFallback.js';
 
 const THREAD_PAGE = 30;
 const PREVIEW_LENGTH = 200;
@@ -104,6 +112,7 @@ type Row = {
 	image_sizes: ImageSize[] | null;
 	gif: Gif | null;
 	audio: VoiceNote | null;
+	song: Song | null;
 	audio_played_at: Date | null;
 	reply_to_id: number | null;
 	created_at: Date;
@@ -119,6 +128,7 @@ const toChatMessage = (row: Row, sender: string, recipient: string) => ({
 	image_sizes: row.image_sizes,
 	gif: row.gif,
 	audio: row.audio,
+	song: row.song,
 	audio_played_at: row.audio_played_at,
 	reply_to_id: row.reply_to_id,
 	created_at: row.created_at,
@@ -145,6 +155,7 @@ export async function getThread(me: Party, peer: Party, before?: number | null) 
 			image_sizes: messages.image_sizes,
 			gif: messages.gif,
 			audio: messages.audio,
+			song: messages.song,
 			audio_played_at: messages.audio_played_at,
 			reply_to_id: messages.reply_to_id,
 			created_at: messages.created_at,
@@ -186,6 +197,7 @@ export async function getThreadFrom(me: Party, peer: Party, { afterId, limit }: 
 			image_sizes: messages.image_sizes,
 			gif: messages.gif,
 			audio: messages.audio,
+			song: messages.song,
 			audio_played_at: messages.audio_played_at,
 			reply_to_id: messages.reply_to_id,
 			created_at: messages.created_at,
@@ -216,6 +228,7 @@ export async function getReceived(me: Party, { afterId, limit }: ListOptions) {
 			image_sizes: messages.image_sizes,
 			gif: messages.gif,
 			audio: messages.audio,
+			song: messages.song,
 			audio_played_at: messages.audio_played_at,
 			reply_to_id: messages.reply_to_id,
 			created_at: messages.created_at,
@@ -240,7 +253,8 @@ export async function sendMessage(
 	stored: StoredImage[] = [],
 	replyTo: number | null = null,
 	gif: Gif | null = null,
-	audio: VoiceNote | null = null
+	audio: VoiceNote | null = null,
+	song: Song | null = null
 ): Promise<ChatMessage> {
 	const images = stored.map((i) => i.url);
 	const image_sizes = stored.length ? stored.map((i) => i.size) : null;
@@ -254,6 +268,7 @@ export async function sendMessage(
 			image_sizes,
 			gif,
 			audio,
+			song,
 			reply_to_id: replyTo
 		})
 		.returning({ id: messages.id, created_at: messages.created_at });
@@ -266,6 +281,7 @@ export async function sendMessage(
 				image_sizes,
 				gif,
 				audio,
+				song,
 				audio_played_at: null,
 				reply_to_id: replyTo,
 				edited_at: null
@@ -284,6 +300,7 @@ const editedColumns = {
 	image_sizes: messages.image_sizes,
 	gif: messages.gif,
 	audio: messages.audio,
+	song: messages.song,
 	audio_played_at: messages.audio_played_at,
 	reply_to_id: messages.reply_to_id,
 	created_at: messages.created_at,
@@ -312,6 +329,7 @@ export async function editMessage(
 			images: messages.images,
 			gif: messages.gif,
 			audio: messages.audio,
+			song: messages.song,
 			audio_played_at: messages.audio_played_at,
 			created_at: messages.created_at
 		})
@@ -321,7 +339,9 @@ export async function editMessage(
 	if (!editable(found.created_at)) return 'expired';
 	// what an old client showed for the voice note comes back with the caption it edited
 	if (found.audio) content = stripFallback(content, messageFallback(found.audio.duration_ms));
-	if (!content && found.images.length === 0 && !found.gif && !found.audio) return 'empty';
+	if (found.song) content = stripFallback(content, songFallback(found.song));
+	if (!content && found.images.length === 0 && !found.gif && !found.audio && !found.song)
+		return 'empty';
 	// the same text: nothing to mark as edited
 	const [row] =
 		content === found.content
@@ -447,6 +467,7 @@ export async function getConversations(userId: number): Promise<Conversation[]> 
 			images: sql<number>`CARDINALITY(${messages.images})`,
 			gif: sql<boolean>`(${messages.gif} IS NOT NULL)`,
 			audio_ms: sql<number | null>`(${messages.audio}->>'duration_ms')::int`,
+			song_title: sql<string | null>`(${messages.song}->>'title')`,
 			created_at: messages.created_at
 		})
 		.from(messages)

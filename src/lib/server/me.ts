@@ -30,6 +30,7 @@ export async function getMe(accountId: number | null, profileId: number = accoun
 				email: users.email,
 				bot: users.bot,
 				owner_id: users.owner_id,
+				profile_song: users.profile_song,
 				created_at: users.created_at
 			},
 			account: {

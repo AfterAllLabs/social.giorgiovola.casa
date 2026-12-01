@@ -1,5 +1,5 @@
 import { and, asc, count, desc, eq, inArray, isNotNull, sql, type SQL } from 'drizzle-orm';
-import type { Gif, ImageSize, Post, User, VoiceNote } from '#lib/types.js';
+import type { Gif, ImageSize, Post, Song, User, VoiceNote } from '#lib/types.js';
 import { extractHashtags } from '#lib/hashtags.js';
 import { announcePost } from './discord.js';
 import { db, follows, likes, polls, post_hashtags, posts, regiorgs, users } from './db/index.js';
@@ -88,6 +88,7 @@ export async function getPosts({
 			image_sizes: posts.image_sizes,
 			gif: posts.gif,
 			audio: posts.audio,
+			song: posts.song,
 			id: posts.id,
 			created_at: posts.created_at,
 			edited_at: posts.edited_at,
@@ -114,6 +115,7 @@ export async function getPosts({
 					'image_sizes', p.image_sizes,
 					'gif', p.gif,
 					'audio', p.audio,
+					'song', p.song,
 					'created_at', p.created_at,
 					'is_quote', p.is_quote,
 					'user', jsonb_build_object('username', u.username, 'name', u.name, 'avatar', u.avatar)
@@ -340,6 +342,7 @@ export async function createPost(
 		image_sizes = null,
 		gif = null,
 		audio = null,
+		song = null,
 		reply_to,
 		quote_of = null,
 		poll = null
@@ -350,6 +353,8 @@ export async function createPost(
 		image_sizes?: ImageSize[] | null;
 		gif?: Gif | null;
 		audio?: VoiceNote | null;
+		/** a song, already checked (see parseSong) */
+		song?: Song | null;
 		reply_to: number | null;
 		quote_of?: number | null;
 		poll?: PollInput | null;
@@ -366,6 +371,7 @@ export async function createPost(
 				image_sizes: images.length ? image_sizes : null,
 				gif,
 				audio,
+				song,
 				reply_to,
 				quote_of,
 				is_quote: quote_of !== null

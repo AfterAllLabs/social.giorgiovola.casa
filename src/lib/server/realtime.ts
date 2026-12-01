@@ -8,7 +8,7 @@ import { getPosts } from './posts';
 import { sendGroupMessagePush, sendMessagePush } from './push';
 import type { ChatMessage, GroupMessage, MessageReaction, Post } from '#lib/types.js';
 import type { Notification, NotificationChanges } from './notify.js';
-import { withVoiceFallback } from './voiceFallback.js';
+import { withVoiceFallback, type Fallbacks } from './voiceFallback.js';
 
 /**
  * In-process hub for server-sent events. One instance per server process, so this assumes a
@@ -24,8 +24,8 @@ type Client = {
 	sessionKey: string | null;
 	/** the bot whose token opened the stream, so revoking the token ends it (closeBotStreams) */
 	botId: number | null;
-	/** the client declared the `voice-notes` feature, else it gets the text fallback */
-	voiceNotes: boolean;
+	/** the text fallbacks it needs: the features it didn't declare (voiceFallback.ts) */
+	fallbacks: Fallbacks;
 	send: (chunk: string) => void;
 	close: () => void;
 };
@@ -38,29 +38,32 @@ const frame = (event: string, data: unknown) =>
 	`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 
 /**
- * An event in the two variants clients may need: as it is for clients that know voice notes,
- * with the text fallback (voiceFallback.ts) for the others. Each is serialized once, when a
- * client first needs it, and the fallback only differs when the data holds a voice note.
+ * An event in the variants clients may need: as it is for clients that know voice notes and
+ * songs, with the text fallbacks (voiceFallback.ts) for the others. Each is serialized once, when
+ * a client first needs it, and a fallback only differs when the data holds a voice note or song.
  */
-type Chunk = (voiceNotes: boolean) => string;
+type Chunk = (fallbacks: Fallbacks) => string;
 
 function chunk(event: string, data: unknown): Chunk {
 	let modern: string | undefined;
-	let legacy: string | undefined;
-	return (voiceNotes) => {
+	const variants = new Map<string, string>();
+	return (fallbacks) => {
 		modern ??= frame(event, data);
-		if (voiceNotes) return modern;
-		if (legacy === undefined) {
-			const fallback = withVoiceFallback(data);
-			legacy = fallback === data ? modern : frame(event, fallback);
+		if (!fallbacks.voice && !fallbacks.songs) return modern;
+		const key = `${fallbacks.voice}${fallbacks.songs}`;
+		let variant = variants.get(key);
+		if (variant === undefined) {
+			const changed = withVoiceFallback(data, fallbacks);
+			variant = changed === data ? modern : frame(event, changed);
+			variants.set(key, variant);
 		}
-		return legacy;
+		return variant;
 	};
 }
 
 /** Sends an event to a client in the variant it understands. */
-const deliver = (client: { voiceNotes: boolean; send: (chunk: string) => void }, c: Chunk) =>
-	client.send(c(client.voiceNotes));
+const deliver = (client: { fallbacks: Fallbacks; send: (chunk: string) => void }, c: Chunk) =>
+	client.send(c(client.fallbacks));
 
 /**
  * An event stream body: `register` adds the client to a hub and returns how to remove it.
@@ -158,7 +161,7 @@ export function openStream(
 	botId: number | null,
 	owner: StreamOwner,
 	signal: AbortSignal,
-	voiceNotes: boolean,
+	fallbacks: Fallbacks,
 	accountId: number | null = null
 ) {
 	const release = reserve(owner);
@@ -166,7 +169,7 @@ export function openStream(
 	// a real event, not a comment: clients can't see comments (EventSource drops them), and a
 	// client that hears nothing for a while knows the connection died without telling it
 	return eventStream(signal, frame('ping', {}), (send, close) => {
-		const client: Client = { userId, accountId, sessionKey, botId, voiceNotes, send, close };
+		const client: Client = { userId, accountId, sessionKey, botId, fallbacks, send, close };
 		clients.add(client);
 		// a page still running an older build learns that a new one is out (#lib/appUpdate.ts):
 		// every deploy restarts the server, so every open page reconnects and hears it
@@ -195,7 +198,7 @@ type BotClient = {
 	botId: number;
 	/** matches a mention of the bot, like MENTION_RE (#lib/mentions.ts), in any case */
 	mention: RegExp;
-	voiceNotes: boolean;
+	fallbacks: Fallbacks;
 	send: (chunk: string) => void;
 	close: () => void;
 };
@@ -209,7 +212,7 @@ const botClients = new Set<BotClient>();
 export function openBotStream(
 	bot: { id: number; username: string },
 	signal: AbortSignal,
-	voiceNotes: boolean
+	fallbacks: Fallbacks
 ) {
 	// counted with the bot's /api/v1/stream streams
 	const release = reserve({ key: `bot:${bot.id}`, max: MAX_STREAMS.bot });
@@ -220,7 +223,7 @@ export function openBotStream(
 		const client: BotClient = {
 			botId: bot.id,
 			mention: new RegExp(`(?<![a-zA-Z0-9_@/])@${bot.username}(?![a-zA-Z0-9_])`, 'i'),
-			voiceNotes,
+			fallbacks,
 			send,
 			close
 		};

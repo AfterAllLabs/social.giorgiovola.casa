@@ -49,6 +49,8 @@ export type ProfileCard = Pick<User, 'username' | 'name' | 'avatar' | 'bot'> & {
 	followsYou: boolean;
 	self: boolean;
 	followedBy: FollowedBy;
+	/** the song pinned to the profile, null when there is none */
+	profile_song?: Song | null;
 };
 
 /** Profiles the viewer follows that follow a profile: the first few, and how many in all. */
@@ -80,6 +82,38 @@ export type Gif = {
 	poster: string;
 	width: number;
 	height: number;
+};
+
+/** The lines of a song the author picked to show on its card (a "lyric card"). */
+export type SongLyrics = {
+	/** at most 4 lines and 300 characters in all */
+	lines: string[];
+	/** lrclib: the lines are in LRCLIB's lyrics of the track; author: typed or edited by the author */
+	source: 'lrclib' | 'author';
+};
+
+/**
+ * A song from Deezer attached to a post or message, or pinned to a profile. A snapshot taken when
+ * it was attached (src/lib/server/music.ts), so it never changes afterwards. There is no preview
+ * URL in it: those expire, clients ask GET /api/v1/music/tracks/:id/preview when they play it.
+ */
+export type Song = {
+	provider: 'deezer';
+	/** Deezer's track id */
+	id: string;
+	title: string;
+	artist: string;
+	album: string | null;
+	duration_ms: number;
+	explicit: boolean;
+	/** our copy of the cover, a path on this instance (/previews/<hash>.webp), null when it has none */
+	cover: string | null;
+	/** the track on deezer.com */
+	url: string;
+	/** lets clients look the track up on other services */
+	isrc: string | null;
+	/** the excerpt the author chose, missing when they chose none */
+	lyrics?: SongLyrics;
 };
 
 /**
@@ -114,6 +148,8 @@ export type QuotedPost = {
 	gif?: Gif | null;
 	/** a voice note (the content is its caption); null or missing when there is none */
 	audio?: VoiceNote | null;
+	/** a song; null or missing when there is none */
+	song?: Song | null;
 	created_at: Date;
 	/** it quotes another post itself (that one isn't shown) */
 	is_quote: boolean;
@@ -156,6 +192,8 @@ export type Post = {
 	gif: Gif | null;
 	/** a voice note (the content is its caption), null when there is none */
 	audio?: VoiceNote | null;
+	/** a song, null when there is none */
+	song?: Song | null;
 	created_at: Date;
 	edited_at: Date | null;
 	likes: number;
@@ -257,6 +295,8 @@ export type MessageReplyTo = {
 	gif: boolean;
 	/** the length of its voice note in ms, null or missing when it has none */
 	audio_ms?: number | null;
+	/** its song, null or missing when it has none */
+	song?: Pick<Song, 'title' | 'artist'> | null;
 };
 
 export type MessageReaction = {
@@ -279,6 +319,8 @@ export type ChatMessage = {
 	gif: Gif | null;
 	/** a voice note (the content is its caption), null when there is none */
 	audio?: VoiceNote | null;
+	/** a song, null when there is none */
+	song?: Song | null;
 	/** when the recipient first played the voice note, null until then */
 	audio_played_at?: Date | null;
 	created_at: Date;
@@ -349,6 +391,8 @@ export type GroupMessage = {
 	gif: Gif | null;
 	/** a voice note (the content is its caption), null when there is none */
 	audio?: VoiceNote | null;
+	/** a song, null when there is none */
+	song?: Song | null;
 	created_at: Date;
 	/** when the sender last changed the text, null if never */
 	edited_at: Date | null;

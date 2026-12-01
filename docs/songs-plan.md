@@ -116,13 +116,14 @@ attached.
 
 ## 4. API (`/api/v1`)
 
-| method | path                                | who                               | what                                                            |
-| ------ | ----------------------------------- | --------------------------------- | --------------------------------------------------------------- |
-| GET    | `/music/search?q=&limit=&cursor=`   | any user or bot                   | `{ items: SongResult[], next_cursor }`, 30/min per user         |
-| GET    | `/music/tracks/:id`                 | any user or bot                   | one `SongResult` (also accepts a Deezer link as `?url=`)        |
-| GET    | `/music/tracks/:id/preview`         | anyone who can see a post with it | 302 to a fresh preview URL; 404 if none                         |
-| GET    | `/music/tracks/:id/lyrics`          | accounts (not bots)               | `{ plain: string[] \| null, synced: … }` for the picker, 20/min |
-| POST   | posts, replies, messages (existing) | as today                          | new optional `song` field                                       |
+| method | path                                | who                              | what                                                                   |
+| ------ | ----------------------------------- | -------------------------------- | ---------------------------------------------------------------------- |
+| GET    | `/music/search?q=&limit=&cursor=`   | any user or bot                  | `{ items: SongResult[], next_cursor }`, 30/min per user                |
+| GET    | `/music/tracks/:id`                 | any user or bot                  | one `SongResult`                                                       |
+| GET    | `/music/tracks/resolve?url=`        | any user or bot                  | the `SongResult` of a pasted Deezer link (deezer.com, link.deezer.com) |
+| GET    | `/music/tracks/:id/preview`         | anyone who can read the instance | 302 to a fresh preview URL; 404 if none                                |
+| GET    | `/music/tracks/:id/lyrics`          | accounts (not bots)              | `{ plain: string[] \| null, synced: … }` for the picker, 20/min        |
+| POST   | posts, replies, messages (existing) | as today                         | new optional `song` field                                              |
 
 - `/api/v1/instance` gets `music: { provider: 'deezer', previews: bool, lyrics: bool } | null`;
   env `MUSIC=off|on` (default on) and `LYRICS=off|on` (default on), validated in `src/env.ts`,
@@ -253,3 +254,43 @@ the preview button; the profile hover card (`ProfileCard`) shows a one-line "�
   `profile_song: { id, lyrics? } | null`; profile responses gain `profile_song`. Bots may set
   their own.
 - Phase 7: **profile song on web and mobile**: settings picker, profile and hover card display.
+
+## 10. Findings in PR 1 (2026-12-01)
+
+What the live APIs and Deezer's terms showed while building the server, and what changed.
+
+- **Deezer API shapes**: search and `/track/:id` return the same fields we need (`id`, `title`,
+  `artist.name`, `album.title`, `duration` in seconds, `explicit_lyrics`, `isrc`, `preview`,
+  `md5_image`). Search pages with `index` (and says `next`); 100 results per call at most (we
+  allow 50). Errors come as HTTP 200 with `{ error: { code } }`: 4 is the quota (answered 503
+  and a 5 second stop of all calls), 800 "no data" an id that doesn't exist (404). Covers are
+  `https://cdn-images.dzcdn.net/images/cover/<md5_image>/<size>.jpg` and are stable (not
+  signed); we copy the 500x500 one.
+- **Previews**: always on `cdnt-preview.dzcdn.net`, signed with `hdnea=exp=<unix>`, valid for
+  about 15 minutes (900 s measured). The server only redirects to that host, so the CSP lists
+  just it. A track without a preview has an empty `preview`.
+- **Deezer's terms** ([termsofuse](https://developers.deezer.com/termsofuse),
+  [guidelines](https://developers.deezer.com/guidelines)) are stricter than the plan assumed:
+  access is for approved developers, non-commercial use only, and **"no local copy of any
+  Content"** / no database of Content, no on-demand streaming. The plan's cache table, cover
+  copies and snapshots in posts are local copies in that reading, and the keyless simple API
+  isn't what the terms describe (they speak of approved developers with credentials). Decision
+  kept as made (section 8, covers copied, snapshots stored), but it is a **risk the instance
+  owner takes**: mitigations are that the `songs` cache is forgotten after 30 days without use,
+  only metadata and a small cover are kept, previews are never stored, and the README says to
+  read the terms. If Deezer objects, the fallback is the one in section 2: hotlink covers from
+  `cdn-images.dzcdn.net` (CSP `img-src`), and keep only `{ id }` plus what the card needs.
+- **Search covers**: the picker needs thumbnails for every result, so a search copies the covers
+  of its results (a few at a time, waiting at most 4 s; the rest follow in the background). The
+  `songs` rows written by a search are what keeps those covers tracked: a cover is deleted
+  only after its `songs` row was swept (30 days) and no post, message or profile uses it.
+- **Lookup by link** is `GET /music/tracks/resolve?url=` instead of `?url=` on `/tracks/:id`,
+  which has no id to put in the path.
+- **LRCLIB**: `/api/get` needs the duration within about 2 s of its record and 404s otherwise,
+  so the lookup falls back to `/api/search` (`track_name` + `artist_name` with the title
+  stripped of its bracketed and " - …" version suffixes, then `q=`) and picks the entry closest
+  in length. Entries carry `plainLyrics`, `syncedLyrics` (LRC) and `instrumental`.
+- **Preview endpoint is public** (no token): an `<audio src>` can't send one, and the instance
+  gate (`MEMBERS_ONLY`) still applies. Rate limited per profile or address.
+- **`songs` feature in `X-Client-Features`**: the web UI's cookie sessions don't get it for free
+  like `voice-notes` until PR 3 shows song cards, so until then the web UI shows the text line.

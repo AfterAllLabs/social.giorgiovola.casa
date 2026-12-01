@@ -97,19 +97,21 @@ posts, follows, "liked"/"following" flags, rate limits, mute state).
   profile), but the browser's EventSource can't set headers, so web clients don't use it there.
 - Responses carry Vary: X-Act-As.
 
-### Client features (voice notes)
+### Client features (voice notes, songs)
 
 Declare what your client supports with a header on every request, a comma-separated list
 (case-insensitive, unknown names are ignored):
 
-  X-Client-Features: voice-notes
+  X-Client-Features: voice-notes, songs
 
 Where headers can't be set (the browser's EventSource), pass the same list as a query
-parameter instead: \`?features=voice-notes\` (GET /stream, /stream/bot and /api/bot/stream
+parameter instead: \`?features=voice-notes,songs\` (GET /stream, /stream/bot and /api/bot/stream
 take it; any endpoint does).
 
-The only feature so far is "voice-notes": your client reads "audio" (see VoiceNote) and plays
-it. Without it, every post, message and replied message that has a voice note comes with a
+Two features so far: "voice-notes" and "songs". Each is a promise that your client shows a
+kind of attachment, in exchange for the plain text fallback going away.
+
+"voice-notes": your client reads "audio" (see VoiceNote) and plays it. Without it, every post, message and replied message that has a voice note comes with a
 line in its "content" saying what it is, so clients that don't know voice notes don't show an
 empty post or message. A caption keeps its text, followed by a blank line and the line:
 
@@ -123,6 +125,18 @@ is still in the object and the real caption is unchanged. An edit (PATCH of a po
 message) whose content ends with that line has it removed again, so editing what you were
 shown edits only the caption. If you read "audio", send the header: you then get the caption
 alone in "content", which may be empty.
+
+"songs": your client reads "song" (see Song) and shows it. Without it, every post and message
+that has a song (also quoted and linked posts, realtime events, write responses) gets a line
+after its caption (or alone when there is none), with the title, the artist and the track on
+Deezer, so clients that don't know songs don't show an empty post:
+
+  🎵 Title — Artist https://www.deezer.com/track/<id>
+
+and the "reply_to" of a message that answers a message with a song gets "🎵 Title — Artist"
+(no link) in its "content". The same rules as above apply: nothing is stored, "song" is still
+in the object, and an edit whose content ends with the line has it removed again. The
+"profile_song" of a profile has no text to put it in and is left as it is.
 
 ## Authentication
 
@@ -192,6 +206,7 @@ Post:
     "image_sizes": [<ImageSize>] | null,  // same order as images, see ImageSize
     "gif": <Gif> | null,                  // a GIF instead of images, see GIFs
     "audio": <VoiceNote> | null,          // a voice note; "content" is then its caption
+    "song": <Song> | null,                // a song from Deezer, see Songs
     "created_at": "…", "edited_at": "…" | null,
     "likes": 3, "liked": true,           // liked, regiorged: by you (only when signed in)
     "regiorgs": 1, "regiorged": false,   // a regiorg ("regiorgio") is a repost
@@ -211,7 +226,8 @@ Post:
   A reply "ratios" its parent when it has more likes than the parent (and at least 3).
 
 QuotedPost: { "id", "user": User, "content", "images", "image_sizes": [<ImageSize>] | null,
-              "gif": <Gif> | null, "audio": <VoiceNote> | null, "created_at", "is_quote" }
+              "gif": <Gif> | null, "audio": <VoiceNote> | null, "song": <Song> | null,
+              "created_at", "is_quote" }
 VoiceNote: { "url": "/uploads/<uuid>.m4a", "duration_ms": 42000,
              "waveform": [0-255, … 64 values], "size": 254810 }
   A recorded voice message, transcoded by the server to AAC (mono, 48 kHz, 48 kbps) in an
@@ -231,6 +247,20 @@ ImageSize: { "width": 1600, "height": 1200 }
   order. It is null when the sizes aren't known (images uploaded before sizes were saved, and
   no images): then measure the image once it has loaded. A missing "image_sizes" field (older
   servers) means the same as null.
+Song: { "provider": "deezer", "id": "3135556" (Deezer's track id), "title", "artist",
+        "album": "…" | null, "duration_ms": 226000, "explicit": false,
+        "cover": "/previews/<hash>.webp" | null, "url": "https://www.deezer.com/track/3135556",
+        "isrc": "GBDUW0000059" | null,
+        "lyrics"?: { "lines": ["Work it", "Make it"], "source": "lrclib" | "author" } }
+  A song attached to a post, message or profile: a snapshot of the track taken when it was
+  attached, so it never changes. "cover" is a path on ${origin} (the server's own copy of the
+  album cover, a small WebP, public and cacheable forever; null when the track has none), so
+  loading it never contacts Deezer. "url" is the track on deezer.com: link to it, and show
+  "Deezer" on the card. "lyrics" is the excerpt the author picked (at most 4 lines and 300
+  characters), missing when they picked none; "source" says whether every line is a line of
+  the lyrics LRCLIB has for the track ("lrclib") or was typed or changed by the author
+  ("author"). There is no preview URL in it, those expire: play the 30 second preview with
+  GET /music/tracks/:id/preview. See Songs.
 Gif: { "provider": "klipy", "slug", "title", "video": "https://static.klipy.com/….mp4",
        "poster": "https://static.klipy.com/….jpg", "width", "height" }
   A GIF from KLIPY: "video" is a short looping MP4 (play it muted, looped, inline),
@@ -257,6 +287,7 @@ Profile (GET /users/:username):
     "followedBy": { "users": [User, … up to 3], "total": 7 },
                             // profiles you follow that follow them ("followers you know")
     "pinned_post_id": 99 | null,
+    "profile_song": <Song> | null,   // the song pinned to the profile, see Songs
     "blocked": false,       // you blocked them (no direct messages either way)
     "blocks_you": false,    // they blocked you
     "moderation": null | { "banned", "muted", "ban_reason", "mute_reason", "banned_until",
@@ -325,7 +356,8 @@ NotificationGroup (GET /notifications/grouped):
 
 Me (GET /me):
   { "user": { "id", "username", "name", "avatar", "bio", "website", "email" (null for
-              identities and bots), "bot", "identity", "created_at" },
+              identities and bots), "bot", "identity", "profile_song": <Song> | null,
+              "created_at" },
     "account": { "id", "username" } | null,   // null for bots
     "role": "user" | "mod" | "admin", "muted", "mute_reason",
     "unread": { "notifications": 2, "messages": 5, "reactions": 1 },
@@ -341,18 +373,20 @@ Message (direct message):
     "image_sizes": [<ImageSize>] | null,          // same order as images, see ImageSize
     "gif": <Gif> | null,                          // a GIF instead of images, see GIFs
     "audio": <VoiceNote> | null,                  // a voice note; "content" is its caption
+    "song": <Song> | null,                        // a song from Deezer, see Songs
     "audio_played_at": null | when the recipient first played the voice note,
     "edited_at": null | when the sender last changed the text,
     "reply_to": { "id", "sender": { "username", "name" }, "content" (cut to 200),
                   "images": 2, "gif": false,      // gif: it is a GIF
-                  "audio_ms": 42000 | null } | null,   // its voice note's length, if any
+                  "audio_ms": 42000 | null,       // its voice note's length, if any
+                  "song": { "title", "artist" } | null } | null,   // its song, if any
     "reactions": [ { "emoji", "username", "name", "avatar" } ],
     "linked_post": <QuotedPost> | null }
 
 GroupMessage (message or event of a group chat):
   { "id", "group_id", "kind": "message" | "created" | "added" | "removed" | "left" |
     "renamed" | "owner", "sender": User, "target": User | null, "content", "images", "image_sizes",
-    "gif", "audio" (like Message; no "audio_played_at": groups have no listened receipts),
+    "gif", "audio", "song" (like Message; no "audio_played_at": groups have no listened receipts),
     "created_at", "edited_at", "reply_to", "reactions", "linked_post" }
   Anything but "message" is an event line ("Alice added Bob"): never unread, can't be
   replied or reacted to. "target" is who was added or removed; for "created" and
@@ -397,9 +431,14 @@ GET /instance                                                  public
     "groupName": ${LIMITS.groupName}, "groupMembers": ${LIMITS.groupMembers}, … },
     "gifs": { "provider": "klipy", "app_key": "…", "content_filter": "medium" } | null,
     "voice_notes": { "max_duration_ms": 3600000, "max_upload_bytes": 157286400,
-                     "max_chunk_bytes": 5242880, "max_chunks": 2000 } | null }
+                     "max_chunk_bytes": 5242880, "max_chunks": 2000 } | null,
+    "music": { "provider": "deezer", "previews": true, "lyrics": true } | null }
   "gifs" is null when GIFs are off on this instance; otherwise what you need to search KLIPY
   yourself (see GIFs).
+  "music" is null when songs are off on this instance (hide your song button: a "song" is
+  then refused with 403); otherwise songs work as described in Songs. "lyrics" is false when
+  the lyrics lookup is off (GET /music/tracks/:id/lyrics answers 403), songs still work and
+  authors can type their own lines. "previews" is true whenever songs are on.
   "voice_notes" is null when this server can't process audio (no ffmpeg): hide the
   microphone, uploads answer 503. Otherwise the limits of Voice notes.
   "invite_required": signing up needs an invite code (see POST /auth/register). Only the very
@@ -507,8 +546,10 @@ PATCH /me                                                      signed in
   Edits the profile in use. Any of: "name" (1-${LIMITS.name}), "username" (must be free;
   the profile URL changes), "bio" (up to ${LIMITS.bio}, "" clears), "website" (http(s);
   https:// is added; "" clears), "email" (accounts only; a different email also needs
-  "current_password", sending the current one unchanged doesn't). Fields left out are
-  kept. 200: <Me>. 400 when current_password is missing for a new email, 403 when it is
+  "current_password", sending the current one unchanged doesn't), "profile_song" ({ "id":
+  "<Deezer track id>", "lyrics"?: { "lines": [...] } } pins a song to the profile, built and
+  checked like the "song" of a post, see Songs; null removes it; bots may set one too).
+  Fields left out are kept. 200: <Me>. 400 when current_password is missing for a new email, 403 when it is
   wrong (10 tries per 15 minutes). 30 edits an hour per profile (bots: 10).
 PUT /me/avatar                                                 signed in
   The raw image as the body (PNG, JPEG, GIF, WebP, AVIF, BMP, ICO or SVG, at most 10 MB)
@@ -621,13 +662,18 @@ POST /posts                                                    signed in, not mu
     "uploads": ["id from POST /uploads", …]   (optional, at most ${LIMITS.postImages}),
     "gif": <Gif> | null,                        (optional, instead of uploads, see GIFs)
     "audio": "id from POST /uploads/audio" | null, (optional, a voice note, see Voice notes)
+    "song": { "id": "3135556", "lyrics"?: { "lines": ["Work it"] } } | null,
+                                                (optional, a Deezer song, see Songs)
     "reply_to": 120 | null,                     (a reply)
     "quote_of": 118 | null,                     (a quote regiorg; can't also reply)
     "poll": { "options": ["a", "b"] (${LIMITS.pollOptionsMin}-${LIMITS.pollOptionsMax}, distinct, max ${LIMITS.pollOption} chars),
               "duration_minutes": ${LIMITS.pollMinutesMin}-${LIMITS.pollMinutesMax} (default ${LIMITS.pollMinutesDefault}) } | null }
-  Content may be empty when there are images, a GIF or a voice note; a poll needs text. Line breaks (\\n; \\r\\n is
+  Content may be empty when there are images, a GIF, a voice note or a song; a poll needs text. Line breaks (\\n; \\r\\n is
   turned into \\n) are kept and shown; the ends are trimmed and more than one blank line in a
   row becomes one. 201: <Post>.
+  A song takes text only: with images, a GIF, a poll or a voice note it is 400 "A song can't
+  have images, a GIF, a poll or a voice note: only text". Replies and quotes can have songs;
+  404 "Song not found", 403 when songs are off, 503 while Deezer can't be reached (see Songs).
   A voice note ("audio") takes a caption ("content") but no uploads, GIF or poll: 400
   "A voice note can't have images, a GIF or a poll: only a caption". Replies and quotes can
   be voice notes. When the voice note is still being processed after about 10 seconds (long
@@ -648,9 +694,10 @@ PATCH /posts/:id   { "content" }                                author, not mute
   Edits the text (images and poll stay), with the same line break rules as POST /posts.
   Sets "edited_at", re-reads hashtags, and notifies profiles it newly @mentions (see
   Notification). 200: <Post>.
-  400 when the text would be empty on a post without images, GIF or voice note, or on a poll
-  (its question). A voice note's caption can be edited like any text; a voice note fallback
-  line at the end (see "Client features") is removed, so only the caption is saved.
+  400 when the text would be empty on a post without images, GIF, voice note or song, or on a
+  poll (its question). A voice note's caption can be edited like any text; a voice note or song
+  fallback line at the end (see "Client features") is removed, so only the caption is saved.
+  The song of a post can't be changed or removed by an edit.
 DELETE /posts/:id                                              author (or staff)
   Deletes it with its replies. 204. When staff delete someone else's post, its open reports
   are resolved and the deletion (with a copy of the text) goes in the moderation log.
@@ -806,9 +853,11 @@ GET /conversations/:username/messages signed in
   marked read by reading.
 POST /conversations/:username/messages   signed in, not muted
   { "content" (max ${LIMITS.messageContent}), "uploads": [ids] (max ${LIMITS.messageImages}), "gif": <Gif> | null,
-    "audio": "id from POST /uploads/audio" | null, "reply_to": message id | null }
-  Content may be empty when there are images, a GIF or a voice note; a GIF can't come with
-  images (400), a voice note can't come with images or a GIF (400: only a caption).
+    "audio": "id from POST /uploads/audio" | null, "reply_to": message id | null,
+    "song": { "id": "3135556", "lyrics"?: { "lines": [...] } } | null (a Deezer song, see Songs) }
+  Content may be empty when there are images, a GIF, a voice note or a song; a GIF can't come
+  with images (400), a voice note can't come with images or a GIF (400: only a caption), a
+  song can't come with images, a GIF or a voice note (400: only text). Bots may attach songs.
   201: <Message>. 403 when either side blocked the other. 70 messages a minute in all
   (direct and group), 5 a minute with images. A voice note still being processed after about
   10 seconds answers 202 like POST /posts: the message is sent when it's ready (both sides
@@ -817,11 +866,11 @@ POST /conversations/:username/messages   signed in, not muted
 PATCH /conversations/:username/messages/:id   your own message, not muted
   { "content" (max ${LIMITS.messageContent}) } → <Message> with the new text and "edited_at" set.
   Only the text changes (images, gif, audio and reply_to stay); "" is accepted only when the
-  message has images, a GIF or a voice note. Allowed for 60 minutes after sending: later → 403. 404 when it isn't yours or isn't in
+  message has images, a GIF, a voice note or a song. Allowed for 60 minutes after sending: later → 403. 404 when it isn't yours or isn't in
   the conversation with :username; 403 when either side blocked the other. Sending the same
   text changes nothing. 30 edits a minute (direct and group). Both sides get message_edited.
-  A voice note fallback line at the end (see "Client features") is removed: only the caption
-  is saved.
+  A voice note or song fallback line at the end (see "Client features") is removed: only the
+  caption is saved.
 DELETE /conversations/:username/messages/:id   your own message → 204 (for both sides); 404 when it
   isn't yours or isn't in the conversation with :username
 POST /conversations/:username/messages/:id/played   signed in (the recipient)
@@ -855,7 +904,7 @@ GET /groups/:id                       member → <Group>; 404 when you aren't a 
 PATCH /groups/:id   { "name" }        member, not muted → <Group>
 GET /groups/:id/messages              member: like a direct conversation, GroupMessages
 POST /groups/:id/messages             member, not muted: same body as direct (voice notes and
-  their 202 too, "type": "group_message") → 201 <GroupMessage>
+  their 202 too, "type": "group_message", and "song") → 201 <GroupMessage>
 PATCH /groups/:id/messages/:messageId            your own message, not muted: like direct
   messages, { "content" } → <GroupMessage>, 60 minutes after sending at most. Events (kind
   other than "message") can't be edited (404). Members get group_message_edited.
@@ -1035,6 +1084,69 @@ DELETE /me/gifs/favorites/:slug                                signed in
   Removes it → 204. 404 "Not a favorite GIF" when it isn't saved.
   Saving and removing share a limit of ${GIF_FAVORITE_WRITES_PER_MINUTE} a minute per profile (429). No realtime events:
   other open tabs see the change the next time they load the list.
+
+### Songs
+
+Songs come from Deezer (metadata, album covers, 30 second previews) and lyrics from LRCLIB.
+A post, reply, quote, direct message, group message or profile can carry one song, shown as a
+card with the cover, title, artist and album that links to the track on Deezer, with a play
+button for the preview. Search runs through this server (Deezer can't be called from a
+browser, and this keeps your users' addresses and searches away from Deezer). GET /instance
+"music" is null when songs are off: then hide your song button.
+
+Attaching: search or look up a track, then send only its id; the server reads the track and
+builds the snapshot (see Song), so nobody can post a made-up title or cover:
+  "song": { "id": "3135556" }                               (a number is fine too)
+  "song": { "id": "3135556", "lyrics": { "lines": ["Work it", "Make it"] } }
+It goes in POST /posts, POST /conversations/:username/messages and POST /groups/:id/messages
+(a multipart body sends "song" as a JSON string field), and as "profile_song" in PATCH /me. A
+song is exclusive with images, a GIF, a poll and a voice note (400); the text may be empty.
+Bots may attach songs and their own lyric lines. A song can't be added, changed or removed by
+an edit of a post or message. Errors: 400 for a malformed song or lyrics, 403 when songs are
+off, 404 "Song not found", 429 after 60 attached songs a minute per profile, 503 with a
+Retry-After header while Deezer is unreachable or over its quota (try again in a few seconds).
+
+Lyrics ("lyrics.lines"): the excerpt the author chose to show with the song, at most 4 lines
+(blank ones are dropped) and 300 characters in all, no control characters (400 otherwise).
+The server sets "source" itself: "lrclib" when every line is a line of the lyrics it has for
+the track (compared without case or punctuation), else "author". Lyrics are copyrighted, so
+only this excerpt is stored with a post: don't show or ask for more than the author picked.
+
+GET /music/search?q=&limit=&cursor=                            signed in (people and bots)
+  Searches Deezer for tracks. "q" (up to 100 characters) is required; limit 1-50 (default
+  20); cursor as in any list. 200: { "items": [<SongResult>…], "next_cursor": "20" | null }.
+  A SongResult is a Song (without "lyrics") plus "has_preview": true | false (whether to show
+  the play button). Results are cached for 10 minutes. The covers of the results are copied
+  to this server as they are listed, so the first search for something new can take a few
+  seconds; a cover that isn't ready by then is null, and is there on the next search.
+  30 searches a minute per profile (429), 400 without "q", 403 when songs are off, 503 when
+  Deezer is unreachable.
+GET /music/tracks/:id                                          signed in (people and bots)
+  One track as a <SongResult>. 404 "Song not found" when Deezer has no such track (or :id
+  isn't a Deezer track id). 60 lookups a minute per profile, shared with the next endpoint.
+GET /music/tracks/resolve?url=                                 signed in (people and bots)
+  The track a pasted Deezer link points to: a deezer.com track link
+  (https://www.deezer.com/en/track/3135556) or a short link.deezer.com/s/… link, as the
+  Deezer apps share them. 200: <SongResult>. 400 without "url", 404 "That is not a link to a
+  Deezer track" for anything else (only Deezer's own hosts are ever contacted).
+GET /music/tracks/:id/preview                                  anyone who can read the instance
+  A 302 redirect to a 30 second MP3 preview on Deezer's CDN (https://cdnt-preview.dzcdn.net/…,
+  Content-Type audio/mpeg), so it can be an <audio src> as it is: no token needed. The URL is
+  signed and expires after about 15 minutes, so never store it: ask again whenever the
+  listener presses play. 404 "No preview" when the track has none ("has_preview": false).
+  120 a minute per profile or address (429).
+GET /music/tracks/:id/lyrics                                   signed in as a person (not bots)
+  The lyrics LRCLIB has for the track, to pick an excerpt from: { "plain": ["line", "", …] |
+  null, "synced": [{ "start_ms": 51480, "text": "Work it" }, …] | null }. Blank lines of
+  "plain" separate verses; both are null when LRCLIB has nothing (the author may type their
+  own lines). Bots get 403 "Bots can't use this endpoint, sign in as a person" (they can still
+  send their own lines), 403 when lyrics are off ("music.lyrics" is false in GET /instance),
+  404 for an unknown track, 503 when LRCLIB is unreachable. 20 a minute per account (429).
+  The lyrics are only for the picker: readers of a post only get the author's excerpt.
+
+Playing: use GET /music/tracks/:id/preview with the id of the Song as the source of an audio
+player, and credit Deezer on the card ("Deezer", linking to the Song's "url"). Previews are
+30 seconds long; there is no full playback.
 
 ### Reports
 

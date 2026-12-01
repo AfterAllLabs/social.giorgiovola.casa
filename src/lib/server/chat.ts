@@ -230,7 +230,7 @@ async function readMessage(locals: App.Locals, me: User, request: Request) {
 			fail(403, "Bots can't attach images, send JSON");
 		rateLimit(`bot:${me.id}:messages`, MAX_BOT_MESSAGES, 60_000, 'Messaging too fast');
 	}
-	const body = thrown(await readMessageBody(request));
+	const body = thrown(await readMessageBody(request, me.id));
 	if (bot && hasImages(body)) fail(403, "Bots can't attach images");
 	return body;
 }
@@ -243,7 +243,7 @@ async function checkCanMessage(me: User, peer: { id: number }) {
 }
 
 /**
- * Sends a direct message: JSON `{ content, uploads?, reply_to?, gif?, audio? }` or multipart
+ * Sends a direct message: JSON `{ content, uploads?, reply_to?, gif?, audio?, song? }` or multipart
  * with `images`. A 202 response when its voice note is still being processed (sendWithAudio).
  */
 export async function sendDirect(locals: App.Locals, me: User, username: string, request: Request) {
@@ -279,7 +279,7 @@ export async function sendDirect(locals: App.Locals, me: User, username: string,
 	const images = thrown(await saveMessageImages(body, me.id));
 	let message;
 	try {
-		message = await sendMessage(me, peer, body.content, images, replyTo, body.gif);
+		message = await sendMessage(me, peer, body.content, images, replyTo, body.gif, null, body.song);
 	} catch (e) {
 		await removeUploads(images.map((i) => i.url));
 		throw e;
@@ -469,7 +469,7 @@ export async function groupMessages(me: User, id: number | null, before: number 
 }
 
 /**
- * Sends a message to the group: JSON `{ content, uploads?, reply_to?, gif?, audio? }` or
+ * Sends a message to the group: JSON `{ content, uploads?, reply_to?, gif?, audio?, song? }` or
  * multipart. A 202 response when its voice note is still being processed (sendWithAudio).
  */
 export async function sendToGroup(
@@ -521,7 +521,16 @@ export async function sendToGroup(
 	const images = thrown(await saveMessageImages(body, me.id));
 	let message;
 	try {
-		message = await sendGroupMessage(group.id, me, body.content, images, replyTo, body.gif);
+		message = await sendGroupMessage(
+			group.id,
+			me,
+			body.content,
+			images,
+			replyTo,
+			body.gif,
+			null,
+			body.song
+		);
 	} catch (e) {
 		await removeUploads(images.map((i) => i.url));
 		throw e;

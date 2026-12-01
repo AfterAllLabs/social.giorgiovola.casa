@@ -1,4 +1,4 @@
-import { VOICE_NOTES } from '#lib/server/voiceFallback.js';
+import { fallbacksFor } from '#lib/server/voiceFallback.js';
 import type { RequestHandler } from './$types';
 import { clientIp } from '#lib/server/ratelimit.js';
 import { openStream, streamOwner, tooManyStreams } from '#lib/server/realtime.js';
@@ -25,7 +25,7 @@ export const GET: RequestHandler = ({ locals, request, getClientAddress }) => {
 		botId,
 		owner,
 		request.signal,
-		locals.clientFeatures.has(VOICE_NOTES),
+		fallbacksFor(locals.clientFeatures),
 		locals.accountId
 	);
 	return body ? new Response(body, { headers: SSE_HEADERS }) : tooManyStreams();

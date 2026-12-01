@@ -154,7 +154,8 @@ export async function getProfileCard(
 			avatar: users.avatar,
 			bio: users.bio,
 			website: users.website,
-			bot: users.bot
+			bot: users.bot,
+			profile_song: users.profile_song
 		})
 		.from(users)
 		.where(eq(users.username, username.toLowerCase()));
@@ -180,6 +181,7 @@ export async function getProfileCard(
 		bot: profile.bot,
 		bio: profile.bio,
 		website: profile.website,
+		profile_song: profile.profile_song,
 		...stats,
 		self,
 		followsYou: followsYou > 0,

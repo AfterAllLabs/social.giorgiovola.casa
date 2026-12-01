@@ -16,7 +16,7 @@ import {
 	uniqueIndex,
 	type AnyPgColumn
 } from 'drizzle-orm/pg-core';
-import type { Gif, ImageSize, VoiceNote } from '../../types.js';
+import type { Gif, ImageSize, Song, VoiceNote } from '../../types.js';
 
 // Property names match the column names (snake_case) so rows line up with the types in
 // src/lib/types.ts. Notifications (inbox) are created and removed by src/lib/server/notify.ts,
@@ -66,7 +66,10 @@ export const users = pgTable(
 		invites: integer('invites').notNull().default(0),
 		// how many identities the account may own, set by staff; null follows the instance's
 		// limit (see src/lib/server/identityLimit.ts)
-		max_identities: integer('max_identities')
+		max_identities: integer('max_identities'),
+		// the song pinned to the profile, built by the server from a Deezer track id like a post's
+		// song (src/lib/server/music.ts); null when there is none
+		profile_song: jsonb('profile_song').$type<Song>()
 	},
 	(t) => [
 		index('users_owner_id').on(t.owner_id),
@@ -143,6 +146,9 @@ export const posts = pgTable(
 		gif: jsonb('gif').$type<Gif>(),
 		// a voice note (src/lib/server/audio.ts) instead of images, GIF or poll; the text is its caption
 		audio: jsonb('audio').$type<VoiceNote>(),
+		// a Deezer song instead of images, GIF, poll or voice note; a snapshot of the track, so the
+		// post never changes (src/lib/server/music.ts)
+		song: jsonb('song').$type<Song>(),
 		created_at: timestamptz('created_at').notNull().defaultNow(),
 		edited_at: timestamptz('edited_at'),
 		reply_to: integer('reply_to').references((): AnyPgColumn => posts.id, { onDelete: 'cascade' }),
@@ -372,6 +378,8 @@ export const messages = pgTable(
 		gif: jsonb('gif').$type<Gif>(),
 		// a voice note, like posts.audio
 		audio: jsonb('audio').$type<VoiceNote>(),
+		// a song, like posts.song
+		song: jsonb('song').$type<Song>(),
 		// when the recipient first played the voice note
 		audio_played_at: timestamptz('audio_played_at'),
 		// the message this one answers; the reply stays when it is deleted
@@ -468,6 +476,8 @@ export const group_messages = pgTable(
 		gif: jsonb('gif').$type<Gif>(),
 		// a voice note, like posts.audio
 		audio: jsonb('audio').$type<VoiceNote>(),
+		// a song, like posts.song
+		song: jsonb('song').$type<Song>(),
 		// the message this one answers; the reply stays when it is deleted
 		reply_to_id: integer('reply_to_id').references((): AnyPgColumn => group_messages.id, {
 			onDelete: 'set null'
@@ -718,6 +728,36 @@ export const link_previews = pgTable(
 		index('link_previews_image').on(t.image),
 		index('link_previews_fetched_at').on(t.fetched_at)
 	]
+);
+
+// Tracks looked up on Deezer, and the lyrics LRCLIB had for them (src/lib/server/music.ts, lyrics.ts).
+// A cache only: posts keep their own snapshot of the song. Refreshed after a week, and a row
+// nobody asked for in 30 days is deleted (its cover stays, posts may use it).
+export const songs = pgTable(
+	'songs',
+	{
+		// Deezer's track id (up to ~4.4 billion today, so more than an integer holds)
+		deezer_id: bigint('deezer_id', { mode: 'number' }).primaryKey(),
+		title: text('title').notNull(),
+		artist: text('artist').notNull(),
+		album: text('album'),
+		duration_ms: integer('duration_ms').notNull(),
+		explicit: boolean('explicit').notNull().default(false),
+		// our copy of the cover, /previews/<sha256>.webp (previewImages.ts), null when it has none
+		cover: text('cover'),
+		isrc: text('isrc'),
+		// a signed URL that expires about 15 minutes after Deezer gave it: only kept to answer the
+		// next play, never copied into a post
+		preview_url: text('preview_url'),
+		preview_expires_at: timestamptz('preview_expires_at'),
+		// LRCLIB's lyrics: plain text, and the time-synced LRC text. Only read to pick an excerpt
+		// and to check one against; null both when it has none (lyrics_checked_at says we asked)
+		lyrics_plain: text('lyrics_plain'),
+		lyrics_synced: text('lyrics_synced'),
+		lyrics_checked_at: timestamptz('lyrics_checked_at'),
+		fetched_at: timestamptz('fetched_at').notNull().defaultNow()
+	},
+	(t) => [index('songs_fetched_at').on(t.fetched_at)]
 );
 
 // Posts and profiles people reported to the staff. The post's text is copied when it is reported,

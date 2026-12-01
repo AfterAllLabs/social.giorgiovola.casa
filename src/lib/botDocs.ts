@@ -535,7 +535,7 @@ export const v1Groups: V1Group[] = [
 				path: '/api/v1/instance',
 				auth: 'public',
 				summary:
-					'message of the day, whether an invite is needed (`invite_required`), `members_only`, limits, and `gifs` (the KLIPY app key for GIF search, null when off)'
+					'message of the day, whether an invite is needed (`invite_required`), `members_only`, limits, `gifs` (the KLIPY app key for GIF search, null when off) and `music` (songs and lyrics, null when off)'
 			},
 			{
 				method: 'POST',
@@ -630,7 +630,7 @@ export const v1Groups: V1Group[] = [
 				path: '/api/v1/me',
 				auth: 'signed in',
 				summary:
-					'any of `{ name, username, bio, website, email }`; a new email needs `current_password`'
+					'any of `{ name, username, bio, website, email, profile_song }`; a new email needs `current_password`; `profile_song` is `{ id, lyrics? }` (a Deezer song) or null'
 			},
 			{
 				method: 'PUT / DELETE',
@@ -786,7 +786,7 @@ export const v1Groups: V1Group[] = [
 				path: '/api/v1/posts',
 				auth: 'not muted',
 				summary:
-					'`{ content, uploads?, gif?, audio?, reply_to?, quote_of?, poll? }`; `gif` is a KLIPY GIF the client found itself (see GIFs in /api.txt), `audio` a voice note id from `/api/v1/uploads/audio` (caption only, no images, GIF or poll; 202 while it is still processing)'
+					'`{ content, uploads?, gif?, audio?, song?, reply_to?, quote_of?, poll? }`; `gif` is a KLIPY GIF the client found itself (see GIFs in /api.txt), `audio` a voice note id from `/api/v1/uploads/audio` (caption only, no images, GIF or poll; 202 while it is still processing), `song` is `{ id, lyrics? }`: a Deezer track id from `/api/v1/music/search` and the lyric lines to show (text only, no images, GIF, poll or voice note)'
 			},
 			{
 				method: 'GET / PATCH / DELETE',
@@ -1083,7 +1083,7 @@ export const v1Groups: V1Group[] = [
 				path: '/api/v1/conversations/:username/messages',
 				auth: 'signed in / not muted',
 				summary:
-					'messages, oldest first (`cursor` for older) / send `{ content, uploads?, gif?, audio?, reply_to? }` (202 while a voice note is still processing)'
+					'messages, oldest first (`cursor` for older) / send `{ content, uploads?, gif?, audio?, song?, reply_to? }` (202 while a voice note is still processing)'
 			},
 			{
 				method: 'POST',
@@ -1184,6 +1184,46 @@ export const v1Groups: V1Group[] = [
 				path: '/api/v1/groups/:id/typing',
 				auth: 'member',
 				summary: 'typing indicator; `{ action: "recording" }` while recording a voice note'
+			}
+		]
+	},
+	{
+		id: 'v1-music',
+		title: 'Songs',
+		endpoints: [
+			{
+				method: 'GET',
+				path: '/api/v1/music/search',
+				auth: 'signed in',
+				summary:
+					'search Deezer for tracks, `?q=&limit=&cursor=` → `{ items, next_cursor }`; 30 a minute. Attach one with `song: { id }`'
+			},
+			{
+				method: 'GET',
+				path: '/api/v1/music/tracks/:id',
+				auth: 'signed in',
+				summary: 'one track by Deezer id; 404 when it does not exist'
+			},
+			{
+				method: 'GET',
+				path: '/api/v1/music/tracks/resolve',
+				auth: 'signed in',
+				summary:
+					'`?url=` the track a deezer.com or link.deezer.com link points to; 404 for any other link'
+			},
+			{
+				method: 'GET',
+				path: '/api/v1/music/tracks/:id/preview',
+				auth: 'anyone who can read the instance',
+				summary:
+					'302 to a fresh 30 second MP3 preview (signed, expires in about 15 minutes: never store it); 404 when the track has none'
+			},
+			{
+				method: 'GET',
+				path: '/api/v1/music/tracks/:id/lyrics',
+				auth: 'signed in, not bots',
+				summary:
+					'the lyrics LRCLIB has for the picker `{ plain, synced }`, both null when it has none; 20 a minute. Posts keep at most 4 lines'
 			}
 		]
 	},

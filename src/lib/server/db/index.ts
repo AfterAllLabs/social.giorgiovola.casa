@@ -36,6 +36,7 @@ export const {
 	passkeys,
 	bots,
 	link_previews,
+	songs,
 	reports,
 	moderation_log,
 	gif_favorites,

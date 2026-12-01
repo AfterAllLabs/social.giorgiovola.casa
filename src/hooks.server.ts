@@ -7,7 +7,13 @@ import { checkStorageConfig } from '#lib/server/storage.js';
 import { gate, keepPrivate } from '#lib/server/membersOnly.js';
 import { startPushWorker, stopPushWorker } from '#lib/server/pushOutbox.js';
 import { startNotificationRetention } from '#lib/server/notificationRetention.js';
-import { VOICE_NOTES, clientFeatures, voiceFallbackResponse } from '#lib/server/voiceFallback.js';
+import {
+	VOICE_NOTES,
+	clientFeatures,
+	fallbacksFor,
+	needsFallback,
+	voiceFallbackResponse
+} from '#lib/server/voiceFallback.js';
 
 const securityHeaders: Record<string, string> = {
 	'X-Content-Type-Options': 'nosniff',
@@ -44,7 +50,8 @@ export const handle = (async ({ event, resolve }) => {
 	// MEMBERS_ONLY: signed-out visitors only reach the login pages (src/lib/server/membersOnly.ts)
 	let response = (await authenticate(event)) ?? gate(event);
 	if (!response) {
-		// the session cookie only comes with this server's own web UI, which plays voice notes
+		// the session cookie only comes with this server's own web UI, which plays voice notes. It
+		// doesn't declare `songs` until it shows them: until then it gets the text line too
 		if (event.locals.auth === 'cookie' && !event.locals.clientFeatures.has(VOICE_NOTES))
 			event.locals.clientFeatures = new Set([...event.locals.clientFeatures, VOICE_NOTES]);
 		response = await shareAuth(event.locals, () => resolve(event));
@@ -60,10 +67,11 @@ export const handle = (async ({ event, resolve }) => {
 				response.headers.get('allow') ? { Allow: response.headers.get('allow')! } : undefined
 			);
 		keepPrivate(event, response);
-		// what a client that predates voice notes shows instead of an empty post (voiceFallback.ts)
+		// what a client that predates voice notes or songs shows instead of an empty post
+		// (voiceFallback.ts)
 		if (event.url.pathname.startsWith('/api/')) {
-			if (!event.locals.clientFeatures.has(VOICE_NOTES))
-				response = await voiceFallbackResponse(response);
+			const fallbacks = fallbacksFor(event.locals.clientFeatures);
+			if (needsFallback(fallbacks)) response = await voiceFallbackResponse(response, fallbacks);
 			setHeaders(response, { Vary: 'X-Client-Features, X-Act-As' });
 		}
 	}

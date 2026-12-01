@@ -42,13 +42,16 @@ export default defineConfig(({ mode }) => ({
 					// api.klipy.com: the GIF pickers search KLIPY from the browser (src/lib/klipy.ts)
 					'connect-src': ['self', 'cloudflareinsights.com', 'api.klipy.com'],
 					// voice notes are ours (uploads, dm-uploads), blob: plays a recording before it's sent. GIFs
-					// play as KLIPY's own MP4s, loaded from its media hosts
+					// play as KLIPY's own MP4s, loaded from its media hosts. Song previews are Deezer's MP3s:
+					// /api/v1/music/tracks/:id/preview redirects to cdnt-preview.dzcdn.net (music.ts only
+					// ever redirects there)
 					'media-src': [
 						'self',
 						'blob:',
 						'static.klipy.com',
 						'static1.klipy.com',
-						'static2.klipy.com'
+						'static2.klipy.com',
+						'cdnt-preview.dzcdn.net'
 					],
 					// every image is served by us (uploads, avatars, link preview images), except KLIPY's
 					// GIF stills (video posters and the picker's previews). blob: is for the previews of

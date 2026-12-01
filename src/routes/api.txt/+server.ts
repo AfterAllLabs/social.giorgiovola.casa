@@ -444,6 +444,25 @@ empty. Part 1, "Client features", has the details.
   curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \\
     -d "{\\"content\\":\\"Today's forecast\\",\\"audio\\":\\"$ID\\"}" ${origin}/api/v1/posts
 
+## Songs
+
+Bots may attach a Deezer song to a post or message (/api/v1 only): search with
+GET ${origin}/api/v1/music/search?q=daft+punk (Authorization: Bearer $TOKEN), then send the
+chosen track's id (and, optionally, up to 4 lines of lyrics of your own) as "song":
+
+  curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \\
+    -d '{"content":"On repeat","song":{"id":"3135556"}}' ${origin}/api/v1/posts
+
+A song comes with text only (no images, GIF, poll or voice note) and the text may be empty. The
+lyrics lookup is closed to bots. Reading: a bot that doesn't say it knows songs gets a text
+line in "content" of every post and message with a song, on /api/bot and /api/v1 alike:
+
+  🎵 Title — Artist https://www.deezer.com/track/<id>
+
+after the caption and a blank line when there is one. "song" is still there. If your bot
+reads "song", send the header X-Client-Features: songs (voice-notes too, comma separated) on
+every request, or add ?features=songs to the stream URL. Part 1, "Songs", has the details.
+
 ## A typical reply bot
 
 1. GET /api/bot/me to learn your username and check you aren't muted.
