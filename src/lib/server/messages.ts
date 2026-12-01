@@ -13,6 +13,7 @@ import type { StoredImage } from './images.js';
 import { messagePreview } from '#lib/mediaPreview.js';
 import { filesOf } from './images.js';
 import { linkedPosts } from './linkedPosts.js';
+import { linkedSongs } from './linkedSongs.js';
 import { unreadGroupCount } from './groups.js';
 import { markDirectReactionsRead, withRepliesAndReactions } from './messageReactions.js';
 import { EDIT_INTERVAL, editable } from '#lib/messageEdits.js';
@@ -135,13 +136,17 @@ const toChatMessage = (row: Row, sender: string, recipient: string) => ({
 	edited_at: row.edited_at
 });
 
-/** Fills `linked_post` (the post each message links to, if any), `reply_to` and `reactions`. */
+/**
+ * Fills `linked_post` (the post each message links to, if any), `link_song` (the Deezer track it
+ * links to, when it has no song of its own), `reply_to` and `reactions`.
+ */
 async function complete(found: ReturnType<typeof toChatMessage>[]): Promise<ChatMessage[]> {
-	const [linked, withExtras] = await Promise.all([
+	const [linked, songs, withExtras] = await Promise.all([
 		linkedPosts(found.map((m) => m.content)),
+		linkedSongs(found.map((m) => (m.song ? '' : m.content))),
 		withRepliesAndReactions('direct', found)
 	]);
-	return withExtras.map((m, i) => ({ ...m, linked_post: linked[i] }));
+	return withExtras.map((m, i) => ({ ...m, linked_post: linked[i], link_song: songs[i] }));
 }
 
 /** A page of a conversation, oldest first: the latest messages, or the ones before `before`. */

@@ -1981,6 +1981,11 @@
 								<div class="w-[min(300px,62vw)]">
 									<SongCard song={message.song} />
 								</div>
+							{:else if message.link_song}
+								<!-- a pasted Deezer link, shown as the song it is -->
+								<div class="w-[min(300px,62vw)]">
+									<SongCard song={message.link_song} />
+								</div>
 							{/if}
 							{#if message.audio}
 								<!-- direct messages: the sender sees whether it was played -->

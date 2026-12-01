@@ -6,6 +6,7 @@ import { db, follows, likes, polls, post_hashtags, posts, regiorgs, users } from
 import type { PollInput } from './validation.js';
 import { imagesOfPostTrees, removeUploads } from './images.js';
 import { linkedPosts } from './linkedPosts.js';
+import { linkedSongs } from './linkedSongs.js';
 import { linkPreviews, warmLinkPreview } from './linkPreviews.js';
 import {
 	markActedOnPost,
@@ -186,18 +187,21 @@ export async function getPosts({
 }
 
 /**
- * Fills `linked_post`, except on a post that already quotes one or links to itself, and
- * `link_preview` (the first external link).
+ * Fills `linked_post`, except on a post that already quotes one or links to itself,
+ * `link_preview` (the first external link) and `link_song` (that link, when it is a Deezer track
+ * and the post has no song of its own).
  */
 async function withLinkedPosts(found: Post[]): Promise<Post[]> {
-	const [linked, previews] = await Promise.all([
+	const [linked, previews, songs] = await Promise.all([
 		linkedPosts(found.map((post) => (post.quote ? '' : post.content))),
-		linkPreviews(found.map((post) => post.content))
+		linkPreviews(found.map((post) => post.content)),
+		linkedSongs(found.map((post) => (post.song || post.poll ? '' : post.content)))
 	]);
 	return found.map((post, i) => ({
 		...post,
 		linked_post: linked[i]?.id === post.id ? null : linked[i],
-		link_preview: previews[i]
+		link_preview: previews[i],
+		link_song: songs[i]
 	}));
 }
 

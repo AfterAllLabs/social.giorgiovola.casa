@@ -335,6 +335,26 @@ function trackIdOfLink(url: URL): number | null {
 }
 
 /**
+ * Whether a link looks like a Deezer track: deezer.com/…/track/<id> or link.deezer.com/s/…, with
+ * no request (resolveTrackLink says which track, and whether a short link really is one).
+ */
+export function isDeezerTrackLink(raw: string): boolean {
+	if (raw.length > MAX_LINK) return false;
+	let url: URL;
+	try {
+		url = new URL(raw.trim());
+	} catch {
+		return false;
+	}
+	if (trackIdOfLink(url) !== null) return true;
+	return (
+		url.protocol === 'https:' &&
+		url.hostname.toLowerCase() === SHORT_HOST &&
+		/^\/s\/[A-Za-z0-9]{1,64}\/?$/.test(url.pathname)
+	);
+}
+
+/**
  * The Deezer track a link points to: a deezer.com track link or a short link.deezer.com/s/…
  * (followed, a hop at a time, only while it stays on Deezer's own hosts). Null when it isn't one.
  */

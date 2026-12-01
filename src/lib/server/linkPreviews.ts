@@ -15,9 +15,10 @@ import {
 import type { LinkPreview } from '#lib/types.js';
 import { unwrapMarkdownImages } from '#lib/utils.js';
 import { extractLinks } from '#lib/richText.js';
-import { LINK_PREVIEWS, LINK_PREVIEWS_SECRET, LINK_PREVIEWS_URL } from '$app/env/private';
+import { LINK_PREVIEWS, LINK_PREVIEWS_SECRET, LINK_PREVIEWS_URL, MUSIC } from '$app/env/private';
 import { PUBLIC_URL } from '$app/env/public';
 import { db, link_previews } from './db/index.js';
+import { isDeezerTrackLink } from './music.js';
 import {
 	dropPreviewImage,
 	isPreviewPath,
@@ -84,10 +85,19 @@ export function firstExternalLink(content: string): string | null {
 	return null;
 }
 
+/**
+ * The link to preview: the first external one, except a Deezer track, which clients show as a
+ * song card (linkedSongs.ts) and whose page and cover we don't download.
+ */
+function previewLink(content: string) {
+	const url = firstExternalLink(content);
+	return url && MUSIC && isDeezerTrackLink(url) ? null : url;
+}
+
 /** The preview of the first external link of each text (null when there's none, yet). */
 export async function linkPreviews(contents: string[]): Promise<(LinkPreview | null)[]> {
 	if (LINK_PREVIEWS === 'off') return contents.map(() => null);
-	const urls = contents.map(firstExternalLink);
+	const urls = contents.map(previewLink);
 	const unique = [...new Set(urls.filter((u): u is string => u !== null))];
 	if (unique.length === 0) return urls.map(() => null);
 
@@ -109,7 +119,7 @@ export async function linkPreviews(contents: string[]): Promise<(LinkPreview | n
  */
 export async function warmLinkPreview(content: string, waitMs = 2500) {
 	if (LINK_PREVIEWS === 'off') return;
-	const url = firstExternalLink(content);
+	const url = previewLink(content);
 	if (!url) return;
 	const [row] = await db
 		.select()

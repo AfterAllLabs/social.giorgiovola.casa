@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { GlobalFonts, Path2D, createCanvas, loadImage } from '@napi-rs/canvas';
 import type { Canvas, SKRSContext2D as CanvasRenderingContext2D, Image } from '@napi-rs/canvas';
+import { MUSIC } from '$app/env/private';
 import { PUBLIC_URL } from '$app/env/public';
 import type {
 	Gif,
@@ -10,9 +11,12 @@ import type {
 	Post,
 	ProfileCard,
 	QuotedPost,
+	Song,
 	VoiceNote
 } from '#lib/types.js';
+import { readCapped } from '#lib/linkPreviewMeta.js';
 import { formatDuration } from '#lib/mediaPreview.js';
+import { coverSrc } from '#lib/songCover.js';
 import { richText } from '#lib/richText.js';
 import { unwrapMarkdownImages, websiteLabel } from '#lib/utils.js';
 import { generateAvatar } from './avatar.js';
@@ -26,10 +30,12 @@ import * as storage from './storage.js';
  * or the header of the profile page, on the black content panel over the page background, scaled
  * up to fill a 1200×630 image.
  *
- * Nothing is ever fetched from another site, so rendering a card can't reveal the server's address:
- * every image comes from our own storage (avatars, post photos and the link preview images
+ * Almost nothing is fetched from another site, so rendering a card can't reveal the server's
+ * address: every image comes from our own storage (avatars, post photos and the link preview images
  * previewImages.ts already downloaded through the worker). A GIF is KLIPY's, so it's drawn as a
- * placeholder rather than fetching its still frame.
+ * placeholder rather than fetching its still frame. The one exception is a song's cover, which is
+ * Deezer's (the server already talks to Deezer for songs): it is fetched while the card is drawn,
+ * held in memory only and never stored, and a note on a grey tile takes its place if that fails.
  */
 
 export const CARD_WIDTH = 1200;
@@ -107,6 +113,11 @@ const ICONS = {
 		'M19 10v2a7 7 0 0 1-14 0v-2',
 		'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z'
 	],
+	music: [
+		'M9 18V5l12-2v13',
+		'M3 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
+		'M15 16a3 3 0 1 0 6 0a3 3 0 1 0-6 0'
+	],
 	// filled, like the player's
 	play: ['M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z']
 };
@@ -163,6 +174,37 @@ async function avatarImage(user: { username: string; avatar: string | null }) {
 		if (image) return image;
 	}
 	return decode(Buffer.from(generateAvatar(user.username, 256)));
+}
+
+// a cover is a few hundred KB at most; a slow or huge answer isn't worth holding the card for
+const COVER_TIMEOUT_MS = 2500;
+const MAX_COVER_BYTES = 2 * 1024 * 1024;
+
+/**
+ * A song's cover: one of ours (a song attached before covers were hotlinked) from storage, or
+ * Deezer's from its image CDN, fetched now and kept only in memory. Null for no cover, a failed or
+ * slow fetch, or anything that isn't one of those two kinds of address (coverSrc).
+ */
+async function songCover(song: Song): Promise<Image | null> {
+	const src = coverSrc(song.cover, 500);
+	if (!src) return null;
+	if (src.startsWith('/')) return storedImage(src);
+	if (!MUSIC) return null;
+	try {
+		const res = await fetch(src, {
+			redirect: 'error',
+			headers: { accept: 'image/*' },
+			signal: AbortSignal.timeout(COVER_TIMEOUT_MS)
+		});
+		if (!res.ok || !res.headers.get('content-type')?.startsWith('image/')) {
+			await res.body?.cancel();
+			return null;
+		}
+		const bytes = await readCapped(res, MAX_COVER_BYTES);
+		return decode(bytes ? Buffer.from(bytes) : null);
+	} catch {
+		return null;
+	}
 }
 
 let logoImage: Promise<Image | null> | null = null;
@@ -383,6 +425,7 @@ type Block = {
 
 type Media = {
 	avatar: Image | null;
+	songCover: Image | null;
 	images: (Image | null)[];
 	quoteAvatar: Image | null;
 	quoteImages: (Image | null)[];
@@ -393,15 +436,19 @@ type Layout = { height: number; blocks: Block[]; draw: (top: number, heights: nu
 
 type LayoutOptions = {
 	maxTextLines?: number;
+	maxLyricLines?: number;
 	showShareIcon?: boolean;
 };
+
+/** The song a post shows: its own, or the Deezer track its text links to (not with a poll). */
+const songOf = (post: Post) => post.song ?? (post.poll ? null : post.link_song ?? null);
 
 function layout(
 	ctx: CanvasRenderingContext2D,
 	post: Post,
 	media: Media,
 	s: number,
-	{ maxTextLines = Infinity, showShareIcon = true }: LayoutOptions = {}
+	{ maxTextLines = Infinity, maxLyricLines = 6, showShareIcon = true }: LayoutOptions = {}
 ): Layout {
 	const em = 16 * s;
 	const lh = 24 * s;
@@ -488,9 +535,13 @@ function layout(
 		});
 	}
 
+	// the attached song, or the Deezer track the text links to (instead of a link preview)
+	const song = songOf(post);
+	if (song) blocks.push(songBlock(ctx, song, media.songCover, colX, colW, s, maxLyricLines));
+
 	const quote = post.quote ?? post.linked_post ?? null;
 	if (quote) blocks.push(quoteBlock(ctx, quote, media, colX, colW, s));
-	else if (post.link_preview && !post.poll)
+	else if (post.link_preview && !post.poll && !song)
 		blocks.push(
 			previewBlock(
 				ctx,
@@ -594,6 +645,147 @@ function layout(
 			icon('like', 20);
 			count(post.likes);
 			if (showShareIcon) icon('share', 21);
+		}
+	};
+}
+
+/**
+ * A song as SongCard.svelte shows it, drawn in a box: its cover, title, artist and album, or with
+ * lyrics the lyric card (the lines in a bold quote, the cover at the right, title — artist under).
+ * "Deezer" credits the source. No cover (or one that couldn't be loaded) is a note on a grey tile.
+ */
+function songBlock(
+	ctx: CanvasRenderingContext2D,
+	song: Song,
+	cover: Image | null,
+	x: number,
+	w: number,
+	s: number,
+	maxLyricLines = 6
+): Block {
+	const pad = 12 * s;
+	const innerW = w - pad * 2;
+	const gap = 12 * s;
+	const titleF = font(800, 17.6 * s);
+	const artistF = font(500, 14.4 * s);
+	const brandF = font(500, 12 * s);
+	const rowH = 24 * s;
+	const brandH = 18 * s;
+	const lyrics = song.lyrics?.lines.length ? song.lyrics.lines : null;
+
+	const drawCover = (box: Box) => {
+		if (cover) drawImage(ctx, cover, box, 5 * s, 'cover');
+		else {
+			ctx.fillStyle = 'rgba(255,255,255,0.1)';
+			ctx.beginPath();
+			ctx.roundRect(box.x, box.y, box.w, box.h, 5 * s);
+			ctx.fill();
+			const icon = box.w * 0.42;
+			drawIcon(ctx, 'music', box.x + (box.w - icon) / 2, box.y + (box.h - icon) / 2, icon, 0.8);
+		}
+	};
+	// the E badge of explicit tracks, at `at` (left) on the line's middle
+	const explicitF = font(800, 11.5 * s);
+	ctx.font = explicitF;
+	const explicitBw = song.explicit ? ctx.measureText('E').width + 10 * s : 0;
+	const explicitBh = 17 * s;
+	const explicitBadge = (at: number, cy: number) => {
+		ctx.fillStyle = 'rgba(255,255,255,0.15)';
+		ctx.beginPath();
+		ctx.roundRect(at, cy - explicitBh / 2, explicitBw, explicitBh, explicitBh / 2);
+		ctx.fill();
+		text(ctx, 'E', at + explicitBw / 2, cy, explicitF, FOREGROUND, 'center');
+	};
+	const badgeW = song.explicit ? explicitBw + 5 * s : 0;
+
+	if (lyrics) {
+		const coverSize = Math.min(innerW * 0.28, 120 * s);
+		const bar = 3 * s;
+		const barGap = 10 * s;
+		const textW = innerW - coverSize - gap - bar - barGap;
+		const lyricF = font(800, 19.2 * s);
+		const lyricLh = 19.2 * 1.375 * s;
+		const lines = clamp(
+			ctx,
+			wrap(ctx, [{ text: lyrics.join('\n'), color: FOREGROUND }], lyricF, textW),
+			maxLyricLines,
+			lyricF,
+			textW
+		);
+		const quoteH = lines.length * lyricLh;
+		const topH = Math.max(quoteH, coverSize);
+		const height = pad * 2 + topH + gap + rowH;
+		return {
+			height,
+			draw: (y, h) => {
+				strokeBox(ctx, { x, y, w, h }, 10 * s, s);
+				const top = y + pad;
+				// the quote sits at the top, level with the cover
+				ctx.fillStyle = ACCENT;
+				ctx.fillRect(x + pad, top, bar, quoteH);
+				drawLines(ctx, lines, x + pad + bar + barGap, top, lyricF, lyricLh);
+				drawCover({ x: x + w - pad - coverSize, y: top, w: coverSize, h: coverSize });
+				// title — artist
+				const cy = top + topH + gap + rowH / 2;
+				ctx.font = brandF;
+				const brandW = ctx.measureText('Deezer').width + gap;
+				const room = innerW - badgeW - brandW;
+				ctx.font = artistF;
+				const reservedArtist = Math.min(ctx.measureText('— ' + song.artist).width, room * 0.3);
+				ctx.font = titleF;
+				const title = fit(ctx, song.title, room - reservedArtist, titleF);
+				const titleW = ctx.measureText(title + ' ').width;
+				text(ctx, title, x + pad, cy, titleF, FOREGROUND);
+				ctx.save();
+				ctx.globalAlpha = 0.8;
+				const artist = fit(ctx, '— ' + song.artist, room - titleW, artistF);
+				text(ctx, artist, x + pad + titleW, cy, artistF, FOREGROUND);
+				ctx.restore();
+				if (song.explicit) {
+					ctx.font = artistF;
+					explicitBadge(x + pad + titleW + ctx.measureText(artist).width + 5 * s, cy);
+				}
+				text(ctx, 'Deezer', x + w - pad, cy, brandF, MUTED, 'right');
+			}
+		};
+	}
+
+	const coverSize = 76 * s;
+	const textW = innerW - coverSize - gap;
+	return {
+		height: pad * 2 + coverSize + 4 * s + brandH,
+		draw: (y, h) => {
+			strokeBox(ctx, { x, y, w, h }, 10 * s, s);
+			const top = y + pad;
+			drawCover({ x: x + pad, y: top, w: coverSize, h: coverSize });
+			const tx = x + pad + coverSize + gap;
+			// title, then artist · album, centred against the cover
+			const lineH = 24 * s;
+			let cy = top + coverSize / 2 - lineH / 2;
+			const title = fit(ctx, song.title, textW - badgeW, titleF);
+			text(ctx, title, tx, cy, titleF, FOREGROUND);
+			if (song.explicit) {
+				ctx.font = titleF;
+				explicitBadge(tx + ctx.measureText(title).width + 5 * s, cy);
+			}
+			cy += lineH;
+			text(
+				ctx,
+				fit(ctx, song.album ? `${song.artist} · ${song.album}` : song.artist, textW, artistF),
+				tx,
+				cy,
+				artistF,
+				MUTED
+			);
+			text(
+				ctx,
+				'Deezer',
+				x + w - pad,
+				top + coverSize + 4 * s + brandH / 2 - 2 * s,
+				brandF,
+				MUTED,
+				'right'
+			);
 		}
 	};
 }
@@ -826,6 +1018,7 @@ function quoteBlock(
 		quote.is_quote ? 0.85 * 24 * s : 0,
 		quoteGif ? 18 * s : 0,
 		quote.audio ? 0.85 * 24 * s : 0,
+		quote.song ? 0.85 * 24 * s : 0,
 		mediaH
 	].filter(Boolean);
 	const natural = pad * 2 + parts.reduce((a, b) => a + b, 0) + (parts.length - 1) * 5 * s;
@@ -896,6 +1089,22 @@ function quoteBlock(
 					x + pad + icon + 5 * s,
 					cy + lineH / 2,
 					font(500, 13.6 * s),
+					MUTED
+				);
+				cy += lineH + 5 * s;
+			}
+			if (quote.song) {
+				// the note and "Title — Artist", like the compact song of a quote on the site
+				const lineH = 0.85 * 24 * s;
+				const icon = 15 * s;
+				drawIcon(ctx, 'music', x + pad, cy + lineH / 2 - icon / 2, icon, 0.6);
+				const labelF = font(500, 13.6 * s);
+				text(
+					ctx,
+					fit(ctx, `${quote.song.title} — ${quote.song.artist}`, innerW - icon - 5 * s, labelF),
+					x + pad + icon + 5 * s,
+					cy + lineH / 2,
+					labelF,
 					MUTED
 				);
 				cy += lineH + 5 * s;
@@ -1010,8 +1219,10 @@ function heightsFor(l: Layout, room: number): number[] | null {
 async function loadMedia(post: Post): Promise<Media> {
 	const quote = post.quote ?? post.linked_post ?? null;
 	const quoted = quote && !('deleted' in quote) ? quote : null;
-	const [avatar, images, quoteAvatar, quoteImages, preview] = await Promise.all([
+	const song = songOf(post);
+	const [avatar, cover, images, quoteAvatar, quoteImages, preview] = await Promise.all([
 		avatarImage(post.user),
+		song ? songCover(song) : null,
 		Promise.all(post.images.slice(0, 4).map(storedImage)),
 		quoted ? avatarImage(quoted.user) : null,
 		quoted ? Promise.all(quoted.images.slice(0, 4).map(storedImage)) : [],
@@ -1019,7 +1230,7 @@ async function loadMedia(post: Post): Promise<Media> {
 			? storedImage(post.link_preview.image)
 			: null
 	]);
-	return { avatar, images, quoteAvatar, quoteImages, preview };
+	return { avatar, songCover: cover, images, quoteAvatar, quoteImages, preview };
 }
 
 /** A blank card: the page background and the empty content panel. */
@@ -1101,13 +1312,14 @@ export async function renderSharePostCard(post: Post): Promise<Uint8Array<ArrayB
 
 	let chosen: { s: number; lines: number; l: Layout; heights: number[] } | null = null;
 	for (let s = SHARE_SCALE; s >= MIN_SCALE - 0.001 && !chosen; s -= 0.1) {
-		const l = layout(measure, post, media, s, { showShareIcon: false });
+		const l = layout(measure, post, media, s, { maxLyricLines: Infinity, showShareIcon: false });
 		const heights = heightsFor(l, maxAreaH);
 		if (heights) chosen = { s, lines: Infinity, l, heights };
 	}
 	for (let lines = 30; lines >= 1 && !chosen; lines--) {
 		const l = layout(measure, post, media, MIN_SCALE, {
 			maxTextLines: lines,
+			maxLyricLines: Infinity,
 			showShareIcon: false
 		});
 		const heights = heightsFor(l, maxAreaH);
@@ -1126,6 +1338,7 @@ export async function renderSharePostCard(post: Post): Promise<Uint8Array<ArrayB
 
 	const l = layout(ctx, post, media, pick.s, {
 		maxTextLines: pick.lines,
+		maxLyricLines: Infinity,
 		showShareIcon: false
 	});
 	const heights = heightsFor(l, maxAreaH) ?? l.blocks.map((b) => b.height);
