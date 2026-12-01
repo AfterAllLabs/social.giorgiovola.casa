@@ -14,6 +14,7 @@ import { useCallback, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { useUpdateMenuItem } from '@/components/AppUpdate';
 import { confirm, toast } from '@/components/overlays';
+import { SongLine } from '@/components/SongCard';
 import { UnreadBadges } from '@/components/UnreadBadges';
 import { UploadProgress } from '@/components/UploadProgress';
 import { Avatar, Txt } from '@/components/ui';
@@ -95,7 +96,7 @@ function MenuRow({
  */
 export function ProfileMenu({ sheet }: { sheet?: boolean }) {
 	const session = useSession();
-	const { me, accounts } = session;
+	const { me, accounts, instance } = session;
 	// each signed-in account with its identities, by its index in `accounts`
 	const appUpdate = useUpdateMenuItem();
 	const [switcher, setSwitcher] = useState<(SwitcherAccount | null)[]>([]);
@@ -192,6 +193,9 @@ export function ProfileMenu({ sheet }: { sheet?: boolean }) {
 						{me.user.name}
 					</Txt>
 					<Txt dim={0.7}>@{me.user.username}</Txt>
+					{me.user.profile_song && instance?.music ? (
+						<SongLine song={me.user.profile_song} size={13} />
+					) : null}
 					{me.role !== 'user' ? (
 						<Txt size={13} accent>
 							{me.role === 'admin' ? 'Admin' : 'Moderator'}

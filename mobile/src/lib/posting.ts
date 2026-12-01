@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { api, ApiError, errorMessage, uploadImage } from './api';
 import { emit, on } from './bus';
 import { clearDraft, returnDraft, type ComposerDraft, type DraftOwner } from './drafts';
+import { songBody } from './songs';
 import type { AudioUpload, Post } from './types';
 import { deleteRecording, forgetUpload, markSending, startVoiceUpload } from './voiceUpload';
 
@@ -128,6 +129,7 @@ export function startPost(options: {
 				uploads: await upload(),
 				audio: await audio(),
 				gif: draft.gif,
+				...(draft.song ? { song: songBody(draft.song) } : {}),
 				reply_to: kind === 'reply' ? Number(id) : null,
 				quote_of: kind === 'quote' ? Number(id) : null,
 				poll: draft.poll

@@ -2,11 +2,12 @@ import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import * as Clipboard from 'expo-clipboard';
 import { Directory, File, Paths } from 'expo-file-system';
-import { ClipboardPaste, Pencil, X } from 'lucide-react-native';
+import { ClipboardPaste, Pencil } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Alert, AppState, Linking, Pressable, ScrollView, View } from 'react-native';
 import { colors } from '@/lib/theme';
 import type { Gif } from '@/lib/types';
+import { AttachmentFrame } from './AttachmentFrame';
 import { canEdit, PhotoEditor } from './PhotoEditor';
 import { Txt } from './ui';
 
@@ -87,23 +88,6 @@ export function AttachmentStrip({
 }) {
 	const [editing, setEditing] = useState<Picked | null>(null);
 	if (!images.length && !gif) return null;
-	const remove = (label: string, onPress: () => void) => (
-		<Pressable
-			accessibilityLabel={label}
-			onPress={onPress}
-			hitSlop={8}
-			style={{
-				position: 'absolute',
-				top: 4,
-				right: 4,
-				backgroundColor: 'rgba(0,0,0,0.7)',
-				borderRadius: 12,
-				padding: 3
-			}}
-		>
-			<X size={16} color={colors.foreground} />
-		</Pressable>
-	);
 	return (
 		<ScrollView
 			horizontal
@@ -114,11 +98,16 @@ export function AttachmentStrip({
 				const thumb = (
 					<Image
 						source={{ uri: image.uri }}
-						style={{ width: 90, height: 90, borderRadius: 5, backgroundColor: '#111' }}
+						style={{ width: 90, height: 90, backgroundColor: '#111' }}
 					/>
 				);
 				return (
-					<View key={image.uri}>
+					<AttachmentFrame
+						key={image.uri}
+						label="Remove image"
+						onRemove={() => onRemoveImage(index)}
+						style={{ overflow: 'hidden' }}
+					>
 						{onReplaceImage && canEdit(image) ? (
 							<Pressable accessibilityLabel="Edit image" onPress={() => setEditing(image)}>
 								{thumb}
@@ -138,23 +127,20 @@ export function AttachmentStrip({
 						) : (
 							thumb
 						)}
-						{remove('Remove image', () => onRemoveImage(index))}
-					</View>
+					</AttachmentFrame>
 				);
 			})}
 			{gif ? (
-				<View>
+				<AttachmentFrame label="Remove GIF" onRemove={onRemoveGif} style={{ overflow: 'hidden' }}>
 					<Image
 						source={{ uri: gif.poster }}
 						style={{
 							height: 90,
 							aspectRatio: gif.width / gif.height || 1,
-							borderRadius: 5,
 							backgroundColor: '#111'
 						}}
 					/>
-					{remove('Remove GIF', onRemoveGif)}
-				</View>
+				</AttachmentFrame>
 			) : null}
 			{editing ? (
 				<PhotoEditor
