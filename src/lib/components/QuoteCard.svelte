@@ -6,6 +6,7 @@
 	import { DATE } from '#lib/time.svelte.js';
 	import { unwrapMarkdownImages } from '#lib/utils.js';
 	import VoiceNotePlayer from './VoiceNotePlayer.svelte';
+	import SongCard from './SongCard.svelte';
 
 	// the post a quote regiorg quotes, embedded in the quote (or in the composer, as a preview).
 	// Post.svelte leaves clicks on links inside it alone, so this one opens the quoted post.
@@ -65,6 +66,10 @@
 					}}
 				/>
 			</div>
+		{/if}
+		{#if quote.song}
+			<!-- one line: the whole quote is a link to the quoted post -->
+			<SongCard song={quote.song} compact />
 		{/if}
 		{#if quote.gif}
 			<!-- a still frame: a quote is small, and a click opens the quoted post -->

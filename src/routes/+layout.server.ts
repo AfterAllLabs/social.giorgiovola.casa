@@ -4,6 +4,7 @@ import { userOf, type Me } from '#lib/me.js';
 import type { SwitcherAccount } from '#lib/types.js';
 import { readTimeCookies } from '#lib/time.svelte.js';
 import type { GifConfig } from '#lib/klipy.js';
+import type { MusicConfig } from '#lib/songs.js';
 import { redirect } from '@sveltejs/kit';
 import { isPublicPage } from '#lib/membersOnly.js';
 import { rememberedFeed } from '#lib/feed.js';
@@ -24,6 +25,7 @@ export const load = (async ({ fetch, cookies, request, route, url, depends }) =>
 			gifs: GifConfig | null;
 			members_only?: boolean;
 			voice_notes?: { max_duration_ms: number } | null;
+			music?: MusicConfig | null;
 		}>(fetch, '/instance')
 	]);
 	// a members-only instance: signed-out visitors only see the login pages. The request hook
@@ -55,6 +57,8 @@ export const load = (async ({ fetch, cookies, request, route, url, depends }) =>
 		gifs: instance.gifs ?? null,
 		// null when the server can't process audio (no ffmpeg): no mic
 		voiceNotes: instance.voice_notes ?? null,
+		// songs and lyrics, null when songs are off: then no song UI at all
+		music: instance.music ?? null,
 		// the reader's zone and locale (UI preference cookies), so dates render as in the browser
 		time: readTimeCookies(cookies, request.headers.get('accept-language')),
 		// the home feed to open on (UI preference cookie, which the universal home load can't read)

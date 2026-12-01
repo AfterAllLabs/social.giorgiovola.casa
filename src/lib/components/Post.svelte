@@ -38,6 +38,7 @@
 	import PollCard from './PollCard.svelte';
 	import GifMedia from './GifMedia.svelte';
 	import VoiceNotePlayer from './VoiceNotePlayer.svelte';
+	import SongCard from './SongCard.svelte';
 	import { onMount } from 'svelte';
 	import { onRealtime } from '#lib/realtime.js';
 	import { seePost } from '#lib/seen.js';
@@ -533,6 +534,7 @@
 		images: post.images ?? [],
 		gif: post.gif ?? null,
 		audio: post.audio ?? null,
+		song: post.song ?? null,
 		created_at: post.created_at,
 		is_quote: !!post.quote
 	});
@@ -957,11 +959,15 @@
 						<!-- like a photo: in a list it opens the post, the open post plays and pauses it -->
 						<GifMedia gif={post.gif} toggleable={isPostOpen} />
 					{/if}
+					{#if post.song}
+						<!-- the card opens the song on Deezer, its button plays the preview in place -->
+						<SongCard song={post.song} href={`/@${post.user.username}/${post.id}`} />
+					{/if}
 					{#if quote}
 						<QuoteCard {quote} />
 					{:else if linkedPost}
 						<QuoteCard quote={linkedPost} />
-					{:else if post.link_preview && !post.poll}
+					{:else if post.link_preview && !post.poll && !post.song}
 						<LinkPreviewCard
 							preview={post.link_preview}
 							showImage={gallery.length === 0 && !post.gif}

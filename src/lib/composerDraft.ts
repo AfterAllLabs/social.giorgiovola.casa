@@ -9,7 +9,7 @@
  * drafts to the profile switched to (`switch:<composer>`, naming it).
  */
 
-import type { Gif } from '#lib/types.js';
+import type { Gif, Song } from '#lib/types.js';
 
 export type ComposerDraft = {
 	/** which composer it's from: `post`, `reply:<id>` or `quote:<id>` */
@@ -20,6 +20,8 @@ export type ComposerDraft = {
 	files: File[];
 	/** a chosen KLIPY GIF (only its URLs) */
 	gif?: Gif | null;
+	/** a chosen song, with the lyric lines picked for it (the server rebuilds it from the id) */
+	song?: Song | null;
 	/** the voice note recorded for it: its key in voiceDraft.ts, which keeps the recording */
 	voice?: string | null;
 };
@@ -33,6 +35,7 @@ type Stored = {
 	pollMinutes: number;
 	files: File[];
 	gif?: Gif | null;
+	song?: Song | null;
 	voice?: string | null;
 	savedAt: number;
 	/** switch drafts: the username switched to, the only one that may take it */
@@ -117,6 +120,7 @@ function toDraft(s: Stored): ComposerDraft {
 		pollMinutes: s.pollMinutes,
 		files,
 		gif: s.gif ?? null,
+		song: s.song ?? null,
 		voice: s.voice ?? null
 	};
 }
@@ -164,6 +168,7 @@ export async function saveDraft(user: number, draft: ComposerDraft) {
 		pollMinutes: draft.pollMinutes,
 		files: [...draft.files],
 		gif: draft.gif ? { ...draft.gif } : null,
+		song: draft.song ?? null,
 		voice: draft.voice ?? null,
 		savedAt: Date.now()
 	};
@@ -220,6 +225,7 @@ export async function saveDrafts(to: string): Promise<string[]> {
 			pollMinutes: draft.pollMinutes,
 			files: draft.files,
 			gif: draft.gif ? { ...draft.gif } : null,
+			song: draft.song ?? null,
 			savedAt: Date.now(),
 			to,
 			from: userKey(draft.user, draft.key)
