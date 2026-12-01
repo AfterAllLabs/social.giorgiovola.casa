@@ -30,7 +30,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api, ApiError, auth, errorMessage, getPage, uploadImage } from '@/lib/api';
 import { emit, useBus } from '@/lib/bus';
 import { clearDraft, listDrafts, loadDraft, saveDraft, type DraftOwner } from '@/lib/drafts';
-import { clock, dayLabel, groupEventText, sameDay, voicePreview } from '@/lib/format';
+import { clock, dayLabel, groupEventText, sameDay, songLabel, voicePreview } from '@/lib/format';
 import { useVoiceRecorder } from '@/lib/recorder';
 import { useSession } from '@/lib/session';
 import { colors, fonts } from '@/lib/theme';
@@ -44,7 +44,7 @@ import type {
 	Reaction,
 	User
 } from '@/lib/types';
-import { play, wasHeard, type Track } from '@/lib/voicePlayer';
+import { play, wasHeard, type TrackInfo } from '@/lib/voicePlayer';
 import {
 	deleteRecording,
 	discardVoice,
@@ -66,6 +66,7 @@ import {
 import { GifPicker } from './GifPicker';
 import { MentionSuggestions, useMentionSuggestions } from './mentions';
 import { GifMedia, ImageGrid, QuoteCard } from './media';
+import { SongCard } from './SongCard';
 import { MessageGestures } from './MessageGestures';
 import { confirm, showMenu, toast, type MenuAnchor } from './overlays';
 import { RichText } from './RichText';
@@ -81,14 +82,17 @@ const EDIT_WINDOW_MS = 60 * 60 * 1000;
 /** direct and group messages in one shape: the sender is always a profile */
 type Msg = Omit<GroupMessage, 'group_id'> & { audio_played_at?: string | null };
 
-/** what stands for a message without text: its voice note, GIF or images */
+/** what stands for a message without text: its voice note, song, GIF or images */
 const mediaLabel = (m: {
 	audio?: { duration_ms: number } | null;
+	song?: { title: string; artist: string } | null;
 	gif: unknown;
 	images: unknown[] | number;
 }) =>
 	m.audio
 		? voicePreview(m.audio.duration_ms)
+		: m.song
+		? songLabel(m.song)
 		: m.gif
 		? 'GIF'
 		: (typeof m.images === 'number' ? m.images : m.images.length)
@@ -913,7 +917,7 @@ export function ChatView(props: Props) {
 		setPlayed(new Date().toISOString());
 		api(`${base}/messages/${message.id}/played`, { method: 'POST' }).catch(() => {});
 	}
-	const trackFor = (message: Msg): Omit<Track, 'note'> => ({
+	const trackFor = (message: Msg): TrackInfo => ({
 		title: message.sender.name,
 		subtitle: direct ? undefined : group?.name,
 		user: message.sender,
@@ -1027,6 +1031,8 @@ export function ChatView(props: Props) {
 												{item.reply_to.content ||
 													(item.reply_to.audio_ms != null
 														? voicePreview(item.reply_to.audio_ms)
+														: item.reply_to.song
+														? songLabel(item.reply_to.song)
 														: item.reply_to.gif
 														? 'GIF'
 														: item.reply_to.images
@@ -1057,6 +1063,16 @@ export function ChatView(props: Props) {
 												track={trackFor(item)}
 												unplayed={direct && !mine && !item.audio_played_at}
 												played={direct && mine ? !!item.audio_played_at : undefined}
+												onLongPress={() => messageMenu(item)}
+											/>
+										</View>
+									) : null}
+									{item.song ? (
+										<View style={{ width: 230 }}>
+											<SongCard
+												song={item.song}
+												user={item.sender}
+												href={chatHref}
 												onLongPress={() => messageMenu(item)}
 											/>
 										</View>
