@@ -523,7 +523,7 @@ Everything the web UI does is a documented JSON API under `/api/v1`, and the web
 | `GET` / `POST`            | `/api/v1/me/bots`                                 | account   | your bots / create one `{ name, username }` (token shown once)                                |
 | `GET` / `POST`            | `/api/v1/me/invites`                              | account   | your invites (held, out, available) and codes / turn one into a code `{ note? }`              |
 | `DELETE`                  | `/api/v1/me/invites/:id`                          | account   | revoke a pending code; the invite comes back                                                  |
-| `PATCH` / `DELETE`        | `/api/v1/me/bots/:username`                       | account   | edit a bot `{ name, username, bio, website }` / delete it                                     |
+| `PATCH` / `DELETE`        | `/api/v1/me/bots/:username`                       | account   | edit a bot `{ name, username, bio, website, profile_song }` / delete it                       |
 | `PUT` / `DELETE`          | `/api/v1/me/bots/:username/avatar`                | account   | set / remove a bot's picture                                                                  |
 | `POST`                    | `/api/v1/me/bots/:username/token`                 | account   | a new token for the bot, the old one stops working                                            |
 | `GET` / `POST` / `DELETE` | `/api/v1/push`                                    | account   | VAPID key / save `{ endpoint, keys }` / remove `{ endpoint }` a web push subscription         |

@@ -1,4 +1,4 @@
-import type { User } from './types.js';
+import type { Song, User } from './types.js';
 import type { InviteBalance } from './invites.js';
 
 /** GET /api/v1/me */
@@ -10,6 +10,8 @@ export type Me = {
 		avatar: string | null;
 		bio: string;
 		website: string;
+		/** the song pinned to the profile */
+		profile_song: Song | null;
 		email: string | null;
 		bot: boolean;
 		identity: boolean;

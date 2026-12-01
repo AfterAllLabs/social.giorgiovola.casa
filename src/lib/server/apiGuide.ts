@@ -593,10 +593,11 @@ POST /me/identities/:username/leave                            account → 204
   Gives back an identity someone shared with you.
 
 GET /me/bots                                                   account
-  { "items": [ { "id", "name", "username", "avatar", "bio", "website", "created_at",
-    "last_used_at" } ], "max": ${MAX_BOTS} }
+  { "items": [ { "id", "name", "username", "avatar", "bio", "website", "profile_song": <Song> |
+    null, "created_at", "last_used_at" } ], "max": ${MAX_BOTS} }
 POST /me/bots   { "name", "username" } → 201 { "username", "token": "sgc_…" } (shown once)
-PATCH /me/bots/:username   any of name, username, bio, website → the bot's profile
+PATCH /me/bots/:username   any of name, username, bio, website, profile_song (like PATCH /me)
+  → the bot's profile
 PUT /me/bots/:username/avatar  (raw image body) / DELETE /me/bots/:username/avatar
 POST /me/bots/:username/token  → { "username", "token" }: a new token, the old one stops
 DELETE /me/bots/:username      → 204, deletes the bot and its posts

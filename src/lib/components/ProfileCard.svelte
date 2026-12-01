@@ -7,6 +7,7 @@
 	import { closeCard, holdCard, hoverCard, releaseCard, setCard } from '#lib/profileCard.svelte.js';
 	import Avatar from './Avatar.svelte';
 	import Button from './Button.svelte';
+	import SongCard from './SongCard.svelte';
 	import { websiteLabel } from '#lib/utils.js';
 
 	const WIDTH = 300;
@@ -137,6 +138,10 @@
 				target="_blank"
 				rel="noopener noreferrer nofollow ugc">{websiteLabel(card.website)}</a
 			>
+		{/if}
+
+		{#if card.profile_song && page.data.music}
+			<SongCard song={card.profile_song} compact />
 		{/if}
 
 		<p class="flex gap-4 text-[0.9em] text-muted">

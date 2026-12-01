@@ -2,7 +2,7 @@ import type { PageLoad } from './$types';
 import type { Page } from '#lib/api.js';
 import { apiGet, loadAs } from '#lib/apiLoad.js';
 import { cachedPage } from '#lib/pageCache.js';
-import type { FollowedBy, Post } from '#lib/types.js';
+import type { FollowedBy, Post, Song } from '#lib/types.js';
 
 const PAGE_SIZE = 10;
 
@@ -13,6 +13,7 @@ type Profile = {
 	bot: boolean;
 	bio: string;
 	website: string;
+	profile_song: Song | null;
 	followers: number;
 	following: number;
 	followed: boolean;
@@ -66,6 +67,7 @@ async function loadProfile(
 		bio: profile.bio,
 		bot: profile.bot,
 		website: profile.website,
+		song: profile.profile_song ?? null,
 		tab,
 		posts: page.items,
 		next: page.next_cursor,

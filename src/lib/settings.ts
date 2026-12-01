@@ -1,5 +1,7 @@
 /** Shared bits of the settings sections (src/routes/settings/*). */
 
+import type { Song } from './types.js';
+
 export type SettingsSection = { slug: string; label: string; title: string };
 
 // the order of the tabs; each one is its own route, /settings/<slug>
@@ -29,6 +31,7 @@ export type Bot = {
 	avatar: string | null;
 	bio: string;
 	website: string;
+	profile_song: Song | null;
 	created_at: string;
 	last_used_at: string | null;
 };

@@ -12,6 +12,8 @@
 	import { openReport } from '#lib/report.svelte.js';
 	import Flag from '@lucide/svelte/icons/flag';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import SongCard from '#lib/components/SongCard.svelte';
+	import { page } from '$app/state';
 	import ProfilePicker from '#lib/components/ProfilePicker.svelte';
 	import { actingAs, myProfiles, withAs } from '#lib/actingAs.svelte.js';
 
@@ -155,6 +157,9 @@
 				target="_blank"
 				rel="noopener noreferrer nofollow ugc">{websiteLabel(website)}</a
 			>
+		{/if}
+		{#if data.song && page.data.music}
+			<SongCard song={data.song} class="mt-2.5" href="/@{profile.username}" />
 		{/if}
 		<p class="mt-1 flex gap-3 text-[0.9em] text-muted">
 			<a class="text-inherit" href={withAs(`/@${profile.username}/following`)}
