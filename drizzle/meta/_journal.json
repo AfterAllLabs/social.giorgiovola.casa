@@ -393,6 +393,13 @@
       "when": 1796141779321,
       "tag": "0055_songs",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1796161248031,
+      "tag": "0056_song_lyrics",
+      "breakpoints": true
     }
   ]
 }

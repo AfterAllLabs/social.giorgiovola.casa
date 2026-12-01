@@ -14,6 +14,6 @@ export const GET: RequestHandler = v1(async ({ locals, url }) => {
 	rateLimit(`music-lookup:${user.id}`, 60, 60_000, 'You are looking up songs too fast');
 	const id = await resolveTrackLink(link);
 	if (id === null) fail(404, 'That is not a link to a Deezer track');
-	const row = await getTrack(id);
-	return row ? toResult(row) : fail(404, 'Song not found');
+	const track = await getTrack(id);
+	return track ? toResult(track) : fail(404, 'Song not found');
 });

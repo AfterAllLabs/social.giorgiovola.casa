@@ -456,8 +456,8 @@ function writeVoices() {
 
 /**
  * The song columns hold a snapshot of a Deezer track (Song in src/lib/types.ts). These are real
- * track ids, written out by hand so the seed needs no network: no cover (the app copies covers
- * when a track is attached), and the lyrics excerpts are the author's.
+ * track ids, written out by hand so the seed needs no network. The covers are Deezer's own image
+ * URLs (hotlinked, like the app does), and the lyrics excerpts are the author's.
  */
 const SONGS = {
 	hbfs: {
@@ -468,7 +468,8 @@ const SONGS = {
 		album: 'Discovery',
 		duration_ms: 226000,
 		explicit: false,
-		cover: null,
+		cover:
+			'https://cdn-images.dzcdn.net/images/cover/5718f7c81c27e0b2417e2a4c45224f8a/500x500-000000-80-0-0.jpg',
 		url: 'https://www.deezer.com/track/3135556',
 		isrc: 'GBDUW0000059'
 	},
@@ -480,7 +481,8 @@ const SONGS = {
 		album: 'Random Access Memories',
 		duration_ms: 337000,
 		explicit: false,
-		cover: null,
+		cover:
+			'https://cdn-images.dzcdn.net/images/cover/311bba0fc112d15f72c8b5a65f0456c1/500x500-000000-80-0-0.jpg',
 		url: 'https://www.deezer.com/track/67238732',
 		isrc: 'USQX91300105',
 		lyrics: {

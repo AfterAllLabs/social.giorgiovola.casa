@@ -249,13 +249,19 @@ ImageSize: { "width": 1600, "height": 1200 }
   servers) means the same as null.
 Song: { "provider": "deezer", "id": "3135556" (Deezer's track id), "title", "artist",
         "album": "…" | null, "duration_ms": 226000, "explicit": false,
-        "cover": "/previews/<hash>.webp" | null, "url": "https://www.deezer.com/track/3135556",
+        "cover": "https://cdn-images.dzcdn.net/images/cover/<md5>/500x500-000000-80-0-0.jpg" | null,
+        "url": "https://www.deezer.com/track/3135556",
         "isrc": "GBDUW0000059" | null,
         "lyrics"?: { "lines": ["Work it", "Make it"], "source": "lrclib" | "author" } }
   A song attached to a post, message or profile: a snapshot of the track taken when it was
-  attached, so it never changes. "cover" is a path on ${origin} (the server's own copy of the
-  album cover, a small WebP, public and cacheable forever; null when the track has none), so
-  loading it never contacts Deezer. "url" is the track on deezer.com: link to it, and show
+  attached, so it never changes. "cover" is the album cover as an absolute https URL on
+  Deezer's own image CDN (cdn-images.dzcdn.net, a 500x500 JPEG, public and stable): load it
+  from there as it is, the server doesn't copy or proxy covers, so your clients' addresses
+  reach Deezer. null when the track has none. The "500x500" part of the path is the size:
+  Deezer's CDN also serves smaller squares (for example 250x250 or 120x120) when you replace
+  just that segment, which is lighter for a 56px card. Songs attached before covers were
+  hotlinked have a relative path "/previews/<hash>.webp" (a copy on ${origin}) instead: resolve
+  it against the instance's address. "url" is the track on deezer.com: link to it, and show
   "Deezer" on the card. "lyrics" is the excerpt the author picked (at most 4 lines and 300
   characters), missing when they picked none; "source" says whether every line is a line of
   the lyrics LRCLIB has for the track ("lrclib") or was typed or changed by the author
@@ -1089,6 +1095,9 @@ DELETE /me/gifs/favorites/:slug                                signed in
 ### Songs
 
 Songs come from Deezer (metadata, album covers, 30 second previews) and lyrics from LRCLIB.
+Deezer's terms don't allow keeping its content, so the server stores no catalogue: it looks
+tracks up on Deezer when asked (remembering them in memory for a while) and a post only keeps
+the small snapshot needed to draw its card (see Song).
 A post, reply, quote, direct message, group message or profile can carry one song, shown as a
 card with the cover, title, artist and album that links to the track on Deezer, with a play
 button for the preview. Search runs through this server (Deezer can't be called from a
@@ -1117,9 +1126,8 @@ GET /music/search?q=&limit=&cursor=                            signed in (people
   Searches Deezer for tracks. "q" (up to 100 characters) is required; limit 1-50 (default
   20); cursor as in any list. 200: { "items": [<SongResult>…], "next_cursor": "20" | null }.
   A SongResult is a Song (without "lyrics") plus "has_preview": true | false (whether to show
-  the play button). Results are cached for 10 minutes. The covers of the results are copied
-  to this server as they are listed, so the first search for something new can take a few
-  seconds; a cover that isn't ready by then is null, and is there on the next search.
+  the play button). Results are cached in memory for 10 minutes. "cover" is a URL on Deezer's
+  image CDN, as in Song.
   30 searches a minute per profile (429), 400 without "q", 403 when songs are off, 503 when
   Deezer is unreachable.
 GET /music/tracks/:id                                          signed in (people and bots)

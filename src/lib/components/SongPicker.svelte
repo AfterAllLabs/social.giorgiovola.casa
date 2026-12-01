@@ -10,7 +10,7 @@
 	import { messageOf } from '#lib/api.js';
 	import { isSongCurrent, noPreview, player, toggle } from '#lib/audioPlayer.svelte.js';
 	import { formatDuration } from '#lib/mediaPreview.js';
-	import { searchSongs, type SongResult } from '#lib/songs.js';
+	import { coverSrc, searchSongs, type SongResult } from '#lib/songs.js';
 	import LoadingScreen from './LoadingScreen.svelte';
 
 	// the song search, where the GIF picker would be: the results come through our own server
@@ -206,17 +206,19 @@
 			{#each items as song (song.id)}
 				{@const current = isSongCurrent(song)}
 				{@const playing = current && player.playing}
+				{@const cover = coverSrc(song.cover)}
 				<li class="flex items-center gap-[5px] rounded-[5px] hover:bg-white/5">
 					<button
 						type="button"
 						class="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-[5px] p-[5px] text-left outline-none focus-visible:outline-2 focus-visible:outline-accent"
 						onclick={() => onpick(song)}
 					>
-						{#if song.cover}
+						{#if cover}
 							<img
 								class="size-10 shrink-0 rounded-[5px] object-cover"
-								src={song.cover}
+								src={cover}
 								alt=""
+								referrerpolicy="no-referrer"
 								width="40"
 								height="40"
 								loading="lazy"

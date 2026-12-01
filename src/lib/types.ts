@@ -106,7 +106,11 @@ export type Song = {
 	album: string | null;
 	duration_ms: number;
 	explicit: boolean;
-	/** our copy of the cover, a path on this instance (/previews/<hash>.webp), null when it has none */
+	/**
+	 * the cover on Deezer's image CDN (https://cdn-images.dzcdn.net/images/cover/<md5>/<size>.jpg),
+	 * hotlinked, null when the track has none. Songs attached before covers were hotlinked have a
+	 * path on this instance (/previews/<hash>.webp) instead.
+	 */
 	cover: string | null;
 	/** the track on deezer.com */
 	url: string;

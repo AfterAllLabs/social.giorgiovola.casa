@@ -82,27 +82,18 @@ export async function storePreviewImage(
 	return path;
 }
 
-/**
- * Deletes a preview image of ours unless `isUsed` says something still shows it (checked while
- * holding its lock, see withPreviewLock). External URLs (rows from before) are ignored.
- */
-export async function removePreviewImage(image: string | null, isUsed: () => Promise<boolean>) {
+/** Deletes a preview image once no row uses it. External URLs (rows from before) are ignored. */
+export async function dropPreviewImage(image: string | null) {
 	if (!isPreviewPath(image)) return;
 	await withPreviewLock(image, async () => {
-		if (!(await isUsed())) await storage.remove([keyOf(image)]);
-	}).catch((e) => console.error('previewImages: failed to remove', image, e));
-}
-
-/** Deletes a link preview image once no row uses it. */
-export const dropPreviewImage = (image: string | null) =>
-	removePreviewImage(image, async () => {
 		const [used] = await db
 			.select({ url: link_previews.url })
 			.from(link_previews)
-			.where(eq(link_previews.image, image!))
+			.where(eq(link_previews.image, image))
 			.limit(1);
-		return !!used;
-	});
+		if (!used) await storage.remove([keyOf(image)]);
+	}).catch((e) => console.error('previewImages: failed to remove', image, e));
+}
 
 /** The response for GET /previews/`file`. */
 export async function servePreview(file: string): Promise<Response> {

@@ -54,14 +54,16 @@ export default defineConfig(({ mode }) => ({
 						'cdnt-preview.dzcdn.net'
 					],
 					// every image is served by us (uploads, avatars, link preview images), except KLIPY's
-					// GIF stills (video posters and the picker's previews). blob: is for the previews of
-					// files attached in the composer and the photo editor
+					// GIF stills (video posters and the picker's previews) and song covers, hotlinked from
+					// Deezer's image CDN (music.ts: the one host it gives covers on). blob: is for the
+					// previews of files attached in the composer and the photo editor
 					'img-src': [
 						'self',
 						'blob:',
 						'static.klipy.com',
 						'static1.klipy.com',
-						'static2.klipy.com'
+						'static2.klipy.com',
+						'cdn-images.dzcdn.net'
 					],
 					'base-uri': ['self'],
 					'frame-ancestors': ['none'],

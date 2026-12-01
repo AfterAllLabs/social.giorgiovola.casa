@@ -37,6 +37,7 @@ export const {
 	bots,
 	link_previews,
 	songs,
+	song_lyrics,
 	reports,
 	moderation_log,
 	gif_favorites,

@@ -15,6 +15,7 @@
 		toggle
 	} from '#lib/audioPlayer.svelte.js';
 	import { formatDuration } from '#lib/mediaPreview.js';
+	import { coverSrc } from '#lib/songs.js';
 
 	// the voice note or song preview playing while its player is out of view (another page,
 	// scrolled away): who sent it (the song's cover and title), where it is, pause and close. `rail`: inside the rail (mouse devices with room for
@@ -35,11 +36,12 @@
 		aria-label="Now playing"
 	>
 		{#if isSongTrack(track)}
-			{#if track.song.cover}
+			{#if coverSrc(track.song.cover)}
 				<img
 					class="size-8 shrink-0 rounded-[5px] object-cover"
-					src={track.song.cover}
+					src={coverSrc(track.song.cover)}
 					alt=""
+					referrerpolicy="no-referrer"
 					width="32"
 					height="32"
 				/>

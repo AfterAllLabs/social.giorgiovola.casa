@@ -13,9 +13,10 @@ redesign of the post composer and the chat input, which is part of this plan (se
   images. KLIPY's terms forced searching from the browser; Deezer is different (no CORS on
   `api.deezer.com`, only JSONP), so **search goes through our server**, which also keeps users' IPs
   and queries away from Deezer.
-- **Link previews** (`linkPreviews.ts`, `previewImages.ts`) already copy a remote image into our
-  storage as `/previews/<sha256>.webp`. Song covers reuse that, so viewers never load
-  `dzcdn.net` (privacy, and the post keeps its cover if Deezer changes URLs).
+- **Link previews** (`linkPreviews.ts`, `previewImages.ts`) copy a remote image into our
+  storage as `/previews/<sha256>.webp`. Song covers did the same in PR 1, **until the decision of
+  2026-12-01 (section 10, "Update"): covers are hotlinked from Deezer's CDN, like KLIPY's GIFs,
+  and nothing of Deezer's is copied.**
 - **A global audio player exists** (`audioPlayer.svelte.ts`, `AudioHost`, `NowPlaying`, built for
   voice notes): one track at a time, a "now playing" pill when its player scrolls away. Song
   previews become a second kind of track in it, so a preview and a voice note never play at once.
@@ -42,16 +43,15 @@ registrations are closed anyway, and we don't need one: no user login, no full p
 | from a link | `deezer.com/…/track/:id`, `link.deezer.com/s/…` (short link, follow the redirect) |
 
 - **Rate limit:** ~50 requests / 5 s per IP, shared by the whole instance. Cache search results
-  (in memory, ~10 min, keyed by normalised query) and track lookups (in a table, section 3), and
-  rate limit search per user (e.g. 30/min). On a Deezer `quota` error answer 503 so clients back off.
+  (in memory, ~10 min, keyed by normalised query) and track lookups (in memory too, ~1 h:
+  **no table**, see section 10 "Update"), and rate limit search per user (e.g. 30/min). On a Deezer `quota` error answer 503 so clients back off.
 - **Previews:** `preview` is a 30 s MP3 on `cdnt-preview.dzcdn.net` whose URL carries a signed,
   expiring token (`hdnea=exp=…`). **Never store it.** Clients ask our server for a fresh one when
   the user presses play (section 4), and the server re-reads `/track/:id` (cached until shortly
   before `exp`). Some tracks have no preview; the play button then doesn't show.
 - **Attribution:** show "Deezer" on the card (small logo or text) and link to the track on
-  deezer.com; covers and previews used unmodified. Verify Deezer's API terms in PR 1 and adjust
-  (e.g. whether copying covers is fine; if not, fall back to loading them from `dzcdn.net` like
-  KLIPY GIFs, with the CSP updated).
+  deezer.com; covers and previews used unmodified. Deezer's terms did not allow copying covers
+  (PR 1 found it): they are loaded from `cdn-images.dzcdn.net` like KLIPY GIFs, CSP updated.
 - Optional, later: resolve the Deezer track to Spotify / Apple Music / YouTube links through
   song.link (Odesli) so each viewer opens it in the app they use. Not needed for v1.
 
@@ -68,7 +68,7 @@ registrations are closed anyway, and we don't need one: no user login, no full p
 
 LRCLIB: `GET /api/get?track_name&artist_name&album_name&duration` (exact match, the duration from
 Deezer helps) then `GET /api/search?q=` as a fallback; send a `User-Agent` naming the app (their
-request), cache results in our table.
+request), cache results in our `song_lyrics` table (LRCLIB's data, not Deezer's, so it may be kept).
 
 **Copyright shapes the feature:** lyrics are copyrighted, so we never show whole songs. The author
 picks a short excerpt (max **4 lines / 300 characters**, like Spotify's lyric share), and only
@@ -94,16 +94,19 @@ type Song = {
 	album: string | null;
 	duration_ms: number;
 	explicit: boolean;
-	cover: string | null; // our copy, /previews/<sha256>.webp (previewImages.ts)
+	cover: string | null; // Deezer's CDN: https://cdn-images.dzcdn.net/images/cover/<md5>/500x500-….jpg
 	url: string; // https://www.deezer.com/track/<id>
 	isrc: string | null; // lets other clients look it up on other services
 	lyrics?: { lines: string[]; source: 'lrclib' | 'author' }; // the chosen excerpt
 };
 ```
 
-Plus a cache table `songs` (`deezer_id` pk, the metadata above minus lyrics, `preview_url`,
-`preview_expires_at`, `lyrics_plain`, `lyrics_synced`, `lyrics_checked_at`, `fetched_at`), swept
-like `link_previews`. Posts keep their own snapshot so they never change after posting.
+Plus (as planned in PR 1, **replaced on 2026-12-01**, section 10 "Update") a cache table `songs`.
+There is no table of tracks any more: Deezer's metadata and preview URLs are cached in memory
+(bounded LRU with TTL, `music.ts`), and only the lyrics LRCLIB gave are persisted, in
+`song_lyrics` (`deezer_id` pk, `plain`, `synced`, `checked_at`, swept after two months). Posts
+keep their own snapshot, the minimum to draw the card without asking Deezer on every view, so they
+never change after posting. The old `songs` table is unused and is dropped in a later release.
 
 **The client sends only `{ song: { id, lyrics? } }`**; the server reads the track from Deezer (via
 the cache) and builds the snapshot, so nobody can post a made-up title or cover. `lyrics.lines`
@@ -137,8 +140,9 @@ songs` get the fallback line appended to `content` (`voiceFallback.ts` generalis
   that only contains a Deezer link could also render the song card instead of a generic link
   preview (`linkPreviews.ts` recognises the URL).
 - Documented in `apiGuide.ts` (`/api.txt` Part 1), the README table and `botDocs.ts`.
-- CSP (`vite.config.ts`): `media-src` adds `cdnt-preview.dzcdn.net` (the 302 target). No `img-src`
-  change while covers are copied. `connect-src` unchanged: browsers only talk to our server.
+- CSP (`vite.config.ts`): `media-src` adds `cdnt-preview.dzcdn.net` (the 302 target). `img-src` adds
+  `cdn-images.dzcdn.net` (the covers; checked against live search results: it is the only image
+  host Deezer returns). `connect-src` unchanged: browsers only talk to our server.
 
 ## 5. Display
 
@@ -234,7 +238,8 @@ The redesign ships **before** songs (PR 2), so the "＋" menu exists and songs a
 
 1. **Combinations:** a song is exclusive with images, GIF, poll and voice; it goes with text only.
 2. **Lyrics:** max 4 lines / 300 characters; authors may type their own lines.
-3. **Covers:** copied into our storage, never hotlinked from `dzcdn.net`.
+3. **Covers:** ~~copied into our storage~~ hotlinked from Deezer's CDN (decision of 2026-12-01
+   reversed the first one, section 10 "Update").
 4. **Bots:** may attach songs and send their own lyric lines (source `author`); the lyrics lookup
    endpoint stays closed to them.
 5. **Profile song:** a pinned song on profiles (section 9). "Now listening" (Last.fm /
@@ -294,3 +299,35 @@ What the live APIs and Deezer's terms showed while building the server, and what
   gate (`MEMBERS_ONLY`) still applies. Rate limited per profile or address.
 - **`songs` feature in `X-Client-Features`**: the web UI's cookie sessions get it for free like
   `voice-notes` since PR 3 (the web shows song cards), and its own API calls send it too.
+
+### Update (2026-12-01): hotlinked covers, no song database
+
+The instance owner decided to stop keeping Deezer content on our side as far as the feature
+allows, which replaces the "risk the instance owner takes" above:
+
+- **Covers are hotlinked, never copied.** `Song.cover` is Deezer's own URL,
+  `https://cdn-images.dzcdn.net/images/cover/<md5_image>/500x500-000000-80-0-0.jpg` (built by the
+  server from the md5 Deezer gives, and only ever on that host). Viewers' IP addresses reach
+  Deezer, like KLIPY's GIFs. The size is a path segment: the web asks for 250x250 for its 56px
+  cards and 500x500 for the media session artwork (`coverSrc` in `src/lib/songs.ts`, which also
+  refuses any other URL), other clients may do the same or use the 500x500 one as it is. Live
+  search and track responses only ever return `cdn-images.dzcdn.net` for images, so the CSP
+  `img-src` allows exactly that host. The copy-on-search (with its 4 s wait), `ensureCover` and the
+  `previewImages.ts` changes made for it are gone.
+- **No song table.** `songs` is no longer read or written (it stays, marked unused in
+  `schema.ts`, until a later release drops it, because the previous release still uses it during a
+  blue-green deploy; the drop also deletes the leftover rows). Tracks are cached in memory only
+  (2000 tracks for 1 h, 300 search pages for 10 min, unknown ids for 10 min), the preview URL until a
+  minute before its `exp`. A restart only costs a few requests to Deezer.
+- **Lyrics** are LRCLIB's, not Deezer's, so they keep a persistent cache: a small `song_lyrics`
+  table (`deezer_id`, `plain`, `synced`, `checked_at`; migration 0056) rather than memory, so a
+  restart or deploy between opening the lyrics picker and posting doesn't turn an excerpt's source
+  from `lrclib` into `author`, and LRCLIB isn't asked again for every picker open.
+- **What a post keeps** is the minimum snapshot to render the card without calling Deezer on every
+  view: track id, title, artist, album, duration, explicit, cover URL, Deezer link, isrc and the
+  lyrics excerpt. The server builds it from Deezer when the post is created (never from client
+  data). Previews are unchanged: a fresh signed URL is found and 302'd to, never stored.
+- **Songs from before** (staging) hold `/previews/<hash>.webp` covers. They keep rendering (the web
+  accepts that path next to Deezer's URLs) and need no data migration. The files are no longer
+  swept (nothing tracks them any more); link previews' own sweep never touches them, since their
+  names derive from `deezer-cover:<id>`, not from a link's image URL.

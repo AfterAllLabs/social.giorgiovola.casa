@@ -1,6 +1,6 @@
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { ChatPeer, Song, VoiceNote } from './types';
-import { previewUrl } from './songs.js';
+import { coverSrc, previewUrl } from './songs.js';
 import { getAvatar } from './utils.js';
 
 /**
@@ -281,12 +281,11 @@ export function clock(seconds: number) {
 function setMetadata(track: Playing) {
 	if (!('mediaSession' in navigator)) return;
 	if (isSongTrack(track)) {
+		const cover = coverSrc(track.song.cover, 500);
 		navigator.mediaSession.metadata = new MediaMetadata({
 			title: track.song.title,
 			artist: track.song.artist,
-			artwork: track.song.cover
-				? [{ src: new URL(track.song.cover, location.origin).href, sizes: '500x500' }]
-				: []
+			artwork: cover ? [{ src: new URL(cover, location.origin).href, sizes: '500x500' }] : []
 		});
 		return;
 	}

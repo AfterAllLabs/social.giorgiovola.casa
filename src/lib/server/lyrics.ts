@@ -1,14 +1,15 @@
 import { eq } from 'drizzle-orm';
 import { ApiError, fail } from './api.js';
-import { db, songs } from './db/index.js';
-import { lyricsEnabled, userAgent } from './music.js';
+import { db, song_lyrics } from './db/index.js';
+import { lyricsEnabled, userAgent, type Track } from './music.js';
 
 /**
  * Lyrics come from LRCLIB (https://lrclib.net/docs): free, no key, plain and time-synced lyrics
  * from a community database. They are only used to pick an excerpt: an author sees the lyrics
  * of the song they attach in the picker, and the excerpt (4 lines at most, see music.ts) is what
- * a post keeps. The lyrics themselves stay in the `songs` cache, which only /music/tracks/:id/lyrics
- * (accounts, rate limited) and the check of an excerpt's source read.
+ * a post keeps. They come from LRCLIB, not Deezer, so unlike the tracks (memory only, see music.ts)
+ * they are kept in `song_lyrics`, which only /music/tracks/:id/lyrics (accounts, rate limited) and
+ * the check of an excerpt's source read.
  */
 
 const API = 'https://lrclib.net/api';
@@ -19,8 +20,6 @@ const MISSING_MS = 24 * 60 * 60 * 1000;
 // LRCLIB's duration may differ from Deezer's by a little (another master, a trimmed intro)
 const DURATION_SLACK_S = 3;
 const MAX_LYRICS = 100_000;
-
-type Row = typeof songs.$inferSelect;
 
 type Entry = {
 	trackName?: string;
@@ -100,7 +99,7 @@ const usable = (e: unknown): e is Entry =>
 	(typeof (e as Entry).plainLyrics === 'string' || typeof (e as Entry).syncedLyrics === 'string');
 
 /** The entry that matches the track best: the closest in length, its album when it has one. */
-function best(entries: unknown[], row: Row): Entry | null {
+function best(entries: unknown[], row: Track): Entry | null {
 	const seconds = row.duration_ms / 1000;
 	const album = row.album?.toLowerCase();
 	const ranked = entries
@@ -123,7 +122,7 @@ function best(entries: unknown[], row: Row): Entry | null {
 }
 
 /** Looks the track up on LRCLIB: an exact match first, then a search. */
-async function find(row: Row): Promise<Entry | null> {
+async function find(row: Track): Promise<Entry | null> {
 	const seconds = Math.round(row.duration_ms / 1000);
 	const exact = await lrclib('/get', {
 		track_name: row.title,
@@ -153,21 +152,22 @@ export type Lyrics = {
 };
 
 /**
- * The lyrics of a cached track (see music.ts getTrack), from LRCLIB unless the row already has
+ * The lyrics of a track (see music.ts getTrack), from LRCLIB unless `song_lyrics` already has
  * them: those are kept for a month, an empty answer for a day. A 503 when LRCLIB can't be reached.
  */
-export async function lyricsOf(row: Row): Promise<Lyrics> {
+export async function lyricsOf(track: Track): Promise<Lyrics> {
 	if (!lyricsEnabled()) fail(403, 'Lyrics are turned off on this instance');
-	const age = row.lyrics_checked_at ? Date.now() - row.lyrics_checked_at.getTime() : Infinity;
-	const found = row.lyrics_plain !== null || row.lyrics_synced !== null;
-	if (age < (found ? FOUND_MS : MISSING_MS)) return shape(row.lyrics_plain, row.lyrics_synced);
+	const [row] = await db.select().from(song_lyrics).where(eq(song_lyrics.deezer_id, track.id));
+	const age = row ? Date.now() - row.checked_at.getTime() : Infinity;
+	const found = !!row && (row.plain !== null || row.synced !== null);
+	if (row && age < (found ? FOUND_MS : MISSING_MS)) return shape(row.plain, row.synced);
 
 	let entry: Entry | null;
 	try {
-		entry = await find(row);
+		entry = await find(track);
 	} catch (e) {
 		// an old copy is better than none while LRCLIB is down
-		if (e instanceof ApiError && found) return shape(row.lyrics_plain, row.lyrics_synced);
+		if (e instanceof ApiError && row && found) return shape(row.plain, row.synced);
 		throw e;
 	}
 	const synced = entry?.syncedLyrics?.trim().slice(0, MAX_LYRICS) || null;
@@ -175,10 +175,11 @@ export async function lyricsOf(row: Row): Promise<Lyrics> {
 		entry?.plainLyrics?.trim().slice(0, MAX_LYRICS) ||
 		(synced ? plainOfSynced(synced) : null) ||
 		null;
+	const values = { plain, synced, checked_at: new Date() };
 	await db
-		.update(songs)
-		.set({ lyrics_plain: plain, lyrics_synced: synced, lyrics_checked_at: new Date() })
-		.where(eq(songs.deezer_id, row.deezer_id));
+		.insert(song_lyrics)
+		.values({ deezer_id: track.id, ...values })
+		.onConflictDoUpdate({ target: song_lyrics.deezer_id, set: values });
 	return shape(plain, synced);
 }
 

@@ -1,33 +1,28 @@
 import { version } from '$app/env';
 import { LYRICS, MUSIC } from '$app/env/private';
 import { PUBLIC_URL } from '$app/env/public';
-import { MAX_IMAGE_BYTES, readCapped } from '#lib/linkPreviewMeta.js';
 import type { Song } from '#lib/types.js';
-import { eq, inArray, lt, sql } from 'drizzle-orm';
+import { eq, lt } from 'drizzle-orm';
 import { ApiError, fail, rateLimit, type Page } from './api.js';
-import { LRU } from './cache.js';
+import { TtlCache } from './cache.js';
 import { limitConcurrency } from './concurrency.js';
-import { db, songs } from './db/index.js';
-import {
-	previewPath,
-	removePreviewImage,
-	storePreviewImage,
-	withPreviewLock
-} from './previewImages.js';
+import { db, song_lyrics } from './db/index.js';
 
 /**
  * Songs come from Deezer (https://developers.deezer.com/api/simpleapi: no key for catalogue reads).
  * Browsers can't call it (no CORS), so search and lookups go through this server, which also keeps
  * readers' and authors' addresses and queries away from Deezer. What it gives us:
  *
- * - metadata (title, artist, album, duration, isrc), cached in `songs` for a week;
- * - the cover, copied through previewImages.ts to our own storage, so a post keeps its cover and
- *   viewers never load anything from dzcdn.net;
+ * - metadata (title, artist, album, duration, isrc), kept in memory only (bounded caches below):
+ *   Deezer's terms don't allow a database of its content, so there is no table of tracks;
+ * - the cover, as the URL of Deezer's own image CDN. It is hotlinked, never copied: viewers'
+ *   browsers load it from Deezer, like KLIPY's GIFs;
  * - a 30 second MP3 preview, whose URL is signed and expires after about 15 minutes. It is kept
- *   in `songs` only to answer the next play, and never copied into a post.
+ *   in memory only to answer the next play, and never copied into a post.
  *
- * A post, message or profile stores a snapshot of the track (`Song`), built here from the track id
- * the client sends: nobody can post a made-up title or cover.
+ * A post, message or profile stores the minimum to draw its card without asking Deezer on every
+ * view, a snapshot of the track (`Song`), built here from the track id the client sends: nobody
+ * can post a made-up title or cover.
  */
 
 // ---------------------------------------------------------------------------------------------
@@ -60,8 +55,6 @@ const TIMEOUT_MS = 8000;
 // previews only come from here (it is also the CSP media-src of vite.config.ts): any other host
 // is treated as no preview
 const PREVIEW_HOST = 'cdnt-preview.dzcdn.net';
-const COVER_HOST = 'cdn-images.dzcdn.net';
-const COVER_SIZE = '500x500-000000-80-0-0';
 
 // Deezer allows ~50 requests per 5 seconds for the whole instance: a few at a time, and a stop
 // after it said "quota" so everyone isn't failing one by one
@@ -119,8 +112,8 @@ async function deezer(path: string, params: Record<string, string | number> = {}
 	unavailable();
 }
 
-/** What we keep of a Deezer track. */
-type Track = {
+/** What we remember of a Deezer track, in memory only. */
+export type Track = {
 	id: number;
 	title: string;
 	artist: string;
@@ -199,195 +192,107 @@ function toTrack(raw: unknown): Track | null {
 // ---------------------------------------------------------------------------------------------
 // covers
 
-const coverSource = (coverId: string) => `deezer-cover:${coverId}`;
-
-// the covers known to be stored, so a search doesn't ask the storage about each of them again
-const stored = new LRU<true>(5000);
-const copying = new Map<string, Promise<string | null>>();
-const copyCover = limitConcurrency(6);
-
-async function downloadCover(source: string): Promise<Uint8Array | null> {
-	const coverId = source.slice('deezer-cover:'.length);
-	if (!/^[0-9a-f]{32}$/.test(coverId)) return null;
-	const res = await fetch(`https://${COVER_HOST}/images/cover/${coverId}/${COVER_SIZE}.jpg`, {
-		headers: { 'user-agent': userAgent, accept: 'image/*' },
-		redirect: 'manual',
-		signal: AbortSignal.timeout(TIMEOUT_MS)
-	});
-	if (!res.ok) {
-		await res.body?.cancel();
-		return null;
-	}
-	return readCapped(res, MAX_IMAGE_BYTES);
-}
-
 /**
- * Our copy of a cover (`/previews/<hash>.webp`): stored now if it isn't yet. Null when Deezer has
- * no usable image. A copy already in flight is shared.
+ * Deezer's image CDN, the only host a cover can be on (it is also the CSP img-src of
+ * vite.config.ts). Covers are stable, unsigned URLs named after the image's md5. The size is a
+ * path segment: clients may ask for a smaller one (see coverSrc in src/lib/songs.ts), we give 500.
  */
-function ensureCover(coverId: string): Promise<string | null> {
-	const source = coverSource(coverId);
-	if (stored.get(coverId)) return Promise.resolve(previewPath(source));
-	const pending = copying.get(coverId);
-	if (pending) return pending;
-	const job = copyCover(() =>
-		withPreviewLock(previewPath(source), () => storePreviewImage(source, downloadCover))
-	)
-		.then((path) => {
-			if (path) stored.set(coverId, true);
-			return path;
-		})
-		.catch((e) => {
-			console.error('music: storing a cover failed', e);
-			return null;
-		})
-		.finally(() => copying.delete(coverId));
-	copying.set(coverId, job);
-	return job;
-}
+const COVER_HOST = 'cdn-images.dzcdn.net';
+const COVER_SIZE = '500x500-000000-80-0-0';
 
-const sleep = <T>(ms: number, value: T) =>
-	new Promise<T>((resolve) => setTimeout(() => resolve(value), ms).unref?.());
+/** The cover URL of a Deezer image id (its 32 hex md5), null for anything else. */
+export const coverUrl = (coverId: string | null) =>
+	coverId && /^[0-9a-f]{32}$/.test(coverId)
+		? `https://${COVER_HOST}/images/cover/${coverId}/${COVER_SIZE}.jpg`
+		: null;
 
 // ---------------------------------------------------------------------------------------------
-// the cache: `songs` rows
-
-type Row = typeof songs.$inferSelect;
-
-// metadata is looked up again after a week; rows nobody used in a month are deleted
-const FRESH_MS = 7 * 24 * 60 * 60 * 1000;
-const FORGET_MS = 30 * 24 * 60 * 60 * 1000;
-const SWEEP_MS = 6 * 60 * 60 * 1000;
-// without a preview Deezer says so with an empty URL: asked again after this
-const NO_PREVIEW_MS = 6 * 60 * 60 * 1000;
+// the caches: in memory, bounded, and gone with the process
 
 export const trackUrl = (id: number | string) => `https://www.deezer.com/track/${id}`;
 
-/** The snapshot a post stores of a cached track. */
-export function toSong(row: Row): Song {
+// metadata is asked for again after an hour, a search after ten minutes; the preview URL it holds
+// is only used until shortly before it expires
+const TRACK_TTL_MS = 60 * 60_000;
+const SEARCH_TTL_MS = 10 * 60_000;
+const PREVIEW_MARGIN_MS = 60_000;
+// ids Deezer doesn't know, so a wrong link or id isn't looked up again for a while
+const MISSING_TTL_MS = 10 * 60_000;
+
+const tracks = new TtlCache<Track>(2000);
+const searches = new TtlCache<Page<SongResult>>(300);
+const missing = new TtlCache<true>(1000);
+// one request to Deezer per track at a time, however many ask for it
+const loading = new Map<number, Promise<Track | null>>();
+
+/** The snapshot a post stores of a track. */
+export function toSong(track: Track): Song {
 	return {
 		provider: 'deezer',
-		id: String(row.deezer_id),
-		title: row.title,
-		artist: row.artist,
-		album: row.album,
-		duration_ms: row.duration_ms,
-		explicit: row.explicit,
-		cover: row.cover,
-		url: trackUrl(row.deezer_id),
-		isrc: row.isrc
+		id: String(track.id),
+		title: track.title,
+		artist: track.artist,
+		album: track.album,
+		duration_ms: track.duration_ms,
+		explicit: track.explicit,
+		cover: coverUrl(track.cover_id),
+		url: trackUrl(track.id),
+		isrc: track.isrc
 	};
 }
 
 /** What the picker lists: a song, and whether it has a preview to play. */
 export type SongResult = Song & { has_preview: boolean };
 
-/** Writes tracks (and their covers) to the cache, keeping the lyrics already there. */
-async function save(tracks: Track[], covers: Map<string, string | null>) {
-	if (tracks.length === 0) return;
-	await db
-		.insert(songs)
-		.values(
-			tracks.map((t) => ({
-				deezer_id: t.id,
-				title: t.title,
-				artist: t.artist,
-				album: t.album,
-				duration_ms: t.duration_ms,
-				explicit: t.explicit,
-				cover: (t.cover_id && covers.get(t.cover_id)) || null,
-				isrc: t.isrc,
-				preview_url: t.preview?.url ?? null,
-				preview_expires_at: t.preview?.expires ?? new Date(Date.now() + NO_PREVIEW_MS)
-			}))
-		)
-		.onConflictDoUpdate({
-			target: songs.deezer_id,
-			set: {
-				title: sql`excluded.title`,
-				artist: sql`excluded.artist`,
-				album: sql`excluded.album`,
-				duration_ms: sql`excluded.duration_ms`,
-				explicit: sql`excluded.explicit`,
-				// a cover that could not be copied this time keeps the one it had
-				cover: sql`COALESCE(excluded.cover, ${songs.cover})`,
-				isrc: sql`excluded.isrc`,
-				preview_url: sql`excluded.preview_url`,
-				preview_expires_at: sql`excluded.preview_expires_at`,
-				fetched_at: sql`NOW()`
-			}
-		});
-}
-
-// ids Deezer doesn't know, so a wrong link or id isn't looked up again for a while
-const missing = new LRU<number>(1000);
-const MISSING_MS = 10 * 60_000;
-
-/** The track from Deezer, cached with its cover. Null when it doesn't exist. */
-async function fetchTrack(id: number): Promise<Row | null> {
-	const at = missing.get(String(id));
-	if (at && Date.now() - at < MISSING_MS) return null;
-	const track = toTrack(await deezer(`/track/${id}`));
-	if (!track || track.id !== id) {
-		missing.set(String(id), Date.now());
-		return null;
-	}
-	const covers = new Map<string, string | null>();
-	if (track.cover_id) covers.set(track.cover_id, await ensureCover(track.cover_id));
-	await save([track], covers);
-	const [row] = await db.select().from(songs).where(eq(songs.deezer_id, id));
-	return row ?? null;
-}
-
-/**
- * A track by Deezer id: from the cache while it is fresh, else from Deezer (the cached row is
- * still good when Deezer is down). Null when the track doesn't exist.
- */
-export async function getTrack(id: number): Promise<Row | null> {
-	const [row] = await db.select().from(songs).where(eq(songs.deezer_id, id));
-	if (row && Date.now() - row.fetched_at.getTime() < FRESH_MS) return row;
-	try {
-		return await fetchTrack(id);
-	} catch (e) {
-		if (row) return row;
-		throw e;
-	}
-}
-
 /** The track as clients list it (the lookup endpoints). */
-export const toResult = (row: Row): SongResult => ({
-	...toSong(row),
-	has_preview: hasPreview(row)
+export const toResult = (track: Track): SongResult => ({
+	...toSong(track),
+	has_preview: track.preview !== null
 });
 
-// Deezer gave no preview URL for the track when the row was written: the button isn't shown
-const hasPreview = (row: Row) => row.preview_url !== null;
+const remember = (list: Track[]) => {
+	for (const t of list) tracks.set(String(t.id), t, TRACK_TTL_MS);
+};
+
+/** The track from Deezer, remembered. Null when it doesn't exist. */
+function fetchTrack(id: number): Promise<Track | null> {
+	const pending = loading.get(id);
+	if (pending) return pending;
+	const job = (async () => {
+		if (missing.get(String(id))) return null;
+		const track = toTrack(await deezer(`/track/${id}`));
+		if (!track || track.id !== id) {
+			missing.set(String(id), true, MISSING_TTL_MS);
+			return null;
+		}
+		remember([track]);
+		return track;
+	})().finally(() => loading.delete(id));
+	loading.set(id, job);
+	return job;
+}
+
+/** A track by Deezer id, from memory while it is fresh. Null when the track doesn't exist. */
+export async function getTrack(id: number): Promise<Track | null> {
+	return tracks.get(String(id)) ?? fetchTrack(id);
+}
 
 /**
  * A preview URL that is good for a while longer, null when the track has none. Looked up again
- * on Deezer once the cached one is about to expire.
+ * on Deezer once the remembered one is about to expire.
  */
 export async function freshPreview(id: number): Promise<string | null> {
-	const [row] = await db.select().from(songs).where(eq(songs.deezer_id, id));
-	const now = Date.now();
-	if (row?.preview_expires_at && row.preview_expires_at.getTime() > now + 60_000)
-		return row.preview_url;
-	const track = toTrack(await deezer(`/track/${id}`));
-	if (!track || track.id !== id) return null;
-	const covers = new Map<string, string | null>();
-	if (track.cover_id && !row?.cover) covers.set(track.cover_id, await ensureCover(track.cover_id));
-	await save([track], covers);
-	return track.preview?.url ?? null;
+	const known = tracks.get(String(id));
+	if (known && !known.preview) return null;
+	if (known?.preview && known.preview.expires.getTime() > Date.now() + PREVIEW_MARGIN_MS)
+		return known.preview.url;
+	return (await fetchTrack(id))?.preview?.url ?? null;
 }
 
 // ---------------------------------------------------------------------------------------------
 // search
 
-const SEARCH_TTL_MS = 10 * 60_000;
 const MAX_QUERY = 100;
-// how long a search waits for covers it hasn't stored yet; the rest show up on the next one
-const COVER_BUDGET_MS = 4000;
-const searches = new LRU<{ at: number; page: Page<SongResult> }>(300);
 
 /** One page of Deezer's track search. `offset` is the position of the first result. */
 export async function searchTracks(rawQuery: string, limit: number, offset: number) {
@@ -396,54 +301,23 @@ export async function searchTracks(rawQuery: string, limit: number, offset: numb
 	if (query.length > MAX_QUERY) fail(400, `q can be at most ${MAX_QUERY} characters`);
 	const key = `${query.toLowerCase()}|${limit}|${offset}`;
 	const cached = searches.get(key);
-	if (cached && Date.now() - cached.at < SEARCH_TTL_MS) return cached.page;
+	if (cached) return cached;
 
 	const found = (await deezer('/search', { q: query, limit: limit, index: offset })) as {
 		data?: unknown[];
 		next?: string;
 		total?: number;
 	} | null;
-	const tracks = (found?.data ?? []).flatMap((raw) => toTrack(raw) ?? []);
-	const unique = [...new Map(tracks.map((t) => [t.id, t])).values()];
-
-	// copy the covers (a few at a time) and wait for them a moment
-	const coverIds = [...new Set(unique.flatMap((t) => t.cover_id ?? []))];
-	const covers = new Map<string, string | null>();
-	const copies = coverIds.map((coverId) => ({ coverId, job: ensureCover(coverId) }));
-	await Promise.all(
-		copies.map(async ({ coverId, job }) =>
-			covers.set(coverId, await Promise.race([job, sleep(COVER_BUDGET_MS, null)]))
-		)
-	);
-	await save(unique, covers);
-	// the covers that took longer are filled in when they are ready
-	for (const { coverId, job } of copies)
-		if (!covers.get(coverId))
-			void job.then((path) => {
-				if (!path) return;
-				const ids = unique.filter((t) => t.cover_id === coverId).map((t) => t.id);
-				return db.update(songs).set({ cover: path }).where(inArray(songs.deezer_id, ids));
-			});
+	const list = (found?.data ?? []).flatMap((raw) => toTrack(raw) ?? []);
+	const unique = [...new Map(list.map((t) => [t.id, t])).values()];
+	// attaching one of them right after needs no request to Deezer
+	remember(unique);
 
 	const page: Page<SongResult> = {
-		items: unique.map((t) => ({
-			provider: 'deezer',
-			id: String(t.id),
-			title: t.title,
-			artist: t.artist,
-			album: t.album,
-			duration_ms: t.duration_ms,
-			explicit: t.explicit,
-			cover: (t.cover_id && covers.get(t.cover_id)) || null,
-			url: trackUrl(t.id),
-			isrc: t.isrc,
-			has_preview: t.preview !== null
-		})),
+		items: unique.map(toResult),
 		next_cursor: found?.next && unique.length > 0 ? String(offset + limit) : null
 	};
-	// a page missing covers isn't kept, so the next search tries again
-	if (unique.every((t) => !t.cover_id || covers.get(t.cover_id)))
-		searches.set(key, { at: Date.now(), page });
+	searches.set(key, page, SEARCH_TTL_MS);
 	return page;
 }
 
@@ -571,33 +445,31 @@ export async function parseSong(raw: unknown, userId: number): Promise<Song | un
 	const input = raw as { id?: unknown; lyrics?: unknown };
 	const id = parseTrackId(input.id);
 	if (id === null) fail(400, 'song.id must be a Deezer track id');
-	const row = await getTrack(id);
-	if (!row) fail(404, 'Song not found');
-	const lyrics = parseLyrics(input.lyrics, lyricsEnabled() ? row.lyrics_plain : null);
-	return { ...toSong(row), ...(lyrics ? { lyrics } : {}) };
+	const track = await getTrack(id);
+	if (!track) fail(404, 'Song not found');
+	// only what LRCLIB already gave us (no request): the lines are `author` without it
+	const [known] = lyricsEnabled()
+		? await db
+				.select({ plain: song_lyrics.plain })
+				.from(song_lyrics)
+				.where(eq(song_lyrics.deezer_id, id))
+		: [];
+	const lyrics = parseLyrics(input.lyrics, known?.plain ?? null);
+	return { ...toSong(track), ...(lyrics ? { lyrics } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------------
 // housekeeping
 
-/** Deletes cached tracks nobody asked for in a month, and their covers when nothing shows them. */
+// lyrics are refreshed after a month (see lyrics.ts): a row left alone for two is not wanted
+const LYRICS_FORGET_MS = 60 * 24 * 60 * 60 * 1000;
+const SWEEP_MS = 6 * 60 * 60 * 1000;
+
+/** Deletes the lyrics nobody asked for in two months. */
 async function sweep() {
-	const old = await db
-		.delete(songs)
-		.where(lt(songs.fetched_at, new Date(Date.now() - FORGET_MS)))
-		.returning({ cover: songs.cover });
-	for (const cover of new Set(old.map((r) => r.cover)))
-		await removePreviewImage(cover, async () => {
-			if (!cover) return true;
-			const [used] = await db.execute<{ used: boolean }>(sql`SELECT (
-				EXISTS (SELECT 1 FROM songs WHERE cover = ${cover})
-				OR EXISTS (SELECT 1 FROM posts WHERE song->>'cover' = ${cover})
-				OR EXISTS (SELECT 1 FROM messages WHERE song->>'cover' = ${cover})
-				OR EXISTS (SELECT 1 FROM group_messages WHERE song->>'cover' = ${cover})
-				OR EXISTS (SELECT 1 FROM users WHERE profile_song->>'cover' = ${cover})
-			) AS used`);
-			return used?.used ?? true;
-		});
+	await db
+		.delete(song_lyrics)
+		.where(lt(song_lyrics.checked_at, new Date(Date.now() - LYRICS_FORGET_MS)));
 }
 
 // also with MUSIC=off, which leaves the rows of before
