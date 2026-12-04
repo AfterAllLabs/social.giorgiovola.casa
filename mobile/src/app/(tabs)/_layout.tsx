@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { Tabs } from 'expo-router/tabs';
 import { Bell, House, MessageCircle, Search, UserRound } from 'lucide-react-native';
 import { useEffect, useRef } from 'react';
-import { Easing } from 'react-native';
+import { Easing, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { UpdateRing } from '@/components/AppUpdate';
 import { toast } from '@/components/overlays';
@@ -168,8 +168,9 @@ export default function TabsLayout() {
 			/>
 			<Tabs.Screen
 				name="me"
-				// like the website's avatar menu: a sheet with the profile switcher, not a page. a double
-				// tap switches back to the profile used before
+				// like the website's avatar menu: a sheet with the profile switcher, not a page (your profile
+				// is the pager's last page, a swipe away). a double tap switches back to the profile used
+				// before
 				listeners={{
 					tabPress: (e) => {
 						e.preventDefault();
@@ -182,9 +183,19 @@ export default function TabsLayout() {
 					tabBarIcon: ({ color }) =>
 						// the app update downloads out of the way: its progress rings the avatar
 						me ? (
-							<UpdateRing size={28}>
-								<Avatar user={me.user} size={28} />
-							</UpdateRing>
+							// ringed while the pager shows your profile
+							<View
+								style={{
+									borderRadius: 999,
+									borderWidth: 2,
+									padding: 1,
+									borderColor: active(4) ? colors.accent : 'transparent'
+								}}
+							>
+								<UpdateRing size={28}>
+									<Avatar user={me.user} size={28} />
+								</UpdateRing>
+							</View>
 						) : (
 							<UserRound size={24} color={color} />
 						)
