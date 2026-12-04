@@ -1,10 +1,12 @@
-import { asc, count, desc, eq, gt, ilike, like, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, ilike, inArray, like, or, sql } from 'drizzle-orm';
 import { MAX_HASHTAG_LENGTH, normalizeTag } from '#lib/hashtags.js';
 import type { HashtagResult, Post, User, UserResult } from '#lib/types.js';
 import { db, post_hashtags, posts, users } from './db/index.js';
 import { getPosts } from './posts.js';
 
 export const MAX_QUERY_LENGTH = 64;
+// a trigram is 3 characters: anything shorter can't use posts_content_trgm and would read every post
+export const MIN_POST_QUERY_LENGTH = 3;
 const TRENDING_DAYS = 7;
 
 // the query is matched literally: % and _ are LIKE wildcards
@@ -80,7 +82,7 @@ export async function search(q: string, limit: number) {
 /**
  * Posts and replies whose text contains `q` (case insensitive), newest first, `limit + 1` of them
  * (the extra one tells there is more). `username` keeps to one profile's; null when that profile
- * doesn't exist.
+ * doesn't exist. Shorter queries than MIN_POST_QUERY_LENGTH find nothing.
  */
 export async function searchPosts(
 	raw: string,
@@ -99,15 +101,28 @@ export async function searchPosts(
 		if (!author) return null;
 		authorId = author.id;
 	}
-	if (!q) return [];
-	return getPosts({
-		loggedUser: viewer,
-		fromUser: authorId != null ? { id: authorId } : null,
-		where: ilike(posts.content, '%' + escapeLike(q) + '%'),
-		order: 'DESC',
-		limit: limit + 1,
-		offset
-	});
+	if ([...q].length < MIN_POST_QUERY_LENGTH) return [];
+	// the page's ids first, so getPosts' likes join and subqueries only run for those, not for
+	// every match. id follows created_at: postgres can walk the primary key from the newest and
+	// stop early for a common word, or use the trigram index for a rare one
+	const ids = (
+		await db
+			.select({ id: posts.id })
+			.from(posts)
+			.where(
+				and(
+					ilike(posts.content, '%' + escapeLike(q) + '%'),
+					authorId != null ? eq(posts.user_id, authorId) : undefined
+				)
+			)
+			.orderBy(desc(posts.id))
+			.limit(limit + 1)
+			.offset(offset)
+	).map((row) => row.id);
+	if (!ids.length) return [];
+	const found = await getPosts({ loggedUser: viewer, where: inArray(posts.id, ids) });
+	const at = new Map(ids.map((id, i) => [id, i]));
+	return found.sort((a, b) => at.get(a.id)! - at.get(b.id)!);
 }
 
 /**

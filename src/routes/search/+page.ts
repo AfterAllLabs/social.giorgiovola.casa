@@ -13,9 +13,10 @@ export const load = (async ({ fetch, url, parent, depends }) => {
 	return cachedPage(url, async () => {
 		const q = (url.searchParams.get('q') ?? '').trim();
 		const as = await loadAs(url, parent);
-		// "#…" and "@…" only look for hashtags and people; anything else looks in posts too
+		// "#…" and "@…" only look for hashtags and people; anything else looks in posts too, from
+		// 3 characters (the API finds nothing below)
 		const source =
-			q && !/^[#@]/.test(q)
+			[...q].length >= 3 && !/^[#@]/.test(q)
 				? `/api/v1/search/posts?q=${encodeURIComponent(q)}&limit=${POSTS_PAGE_SIZE}`
 				: null;
 		// signed in only, like the API: anonymous visitors go to the login page

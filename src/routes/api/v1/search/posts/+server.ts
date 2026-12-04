@@ -10,13 +10,13 @@ import {
 } from '#lib/server/api.js';
 import { searchPosts } from '#lib/server/search.js';
 
-// a substring match reads every post, so a profile gets a few a second, not a flood
+// a substring match is still costly for a common word, so a profile gets one a second
 const SEARCHES_PER_MINUTE = 60;
 
 /**
- * Posts and replies whose text contains `?q=` (case insensitive, up to 64 characters), newest
+ * Posts and replies whose text contains `?q=` (case insensitive, 3 to 64 characters), newest
  * first; `?user=` keeps to one profile's. Paginated (`?limit=` default 20, at most 100). Signed in
- * only, like the rest of search. An empty q gives an empty page.
+ * only, like the rest of search. A shorter q gives an empty page.
  */
 export const GET: RequestHandler = v1(async ({ locals, url }) => {
 	const user = requireUser(locals);

@@ -769,7 +769,8 @@ GET /search?q=&limit=                 signed in
   the trending hashtags of the last 7 days.
 GET /search/posts?q=&user=&limit=&cursor=   signed in
   Paginated Posts (replies included) whose text contains q, case insensitive, newest first.
-  q is matched literally, up to 64 characters; an empty q gives an empty page. user=<username>
+  q is matched literally, 3 to 64 characters; a shorter q (or none) gives an empty page.
+  user=<username>
   keeps to that profile's posts and replies (404 "User not found" when there is none).
   limit default 20, at most 100. 60 searches a minute per profile (429).
 GET /search/users?q=&limit=           signed in

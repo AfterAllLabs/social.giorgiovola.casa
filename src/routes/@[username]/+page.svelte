@@ -371,7 +371,9 @@
 {/if}
 {#if data.posts.length === 0 && (!pinned || data.query)}
 	<p class="text-center text-muted">
-		{data.query
+		{data.query && [...data.query].length < 3
+			? 'Type at least 3 characters to search.'
+			: data.query
 			? `Nothing found for “${data.query}”.`
 			: data.tab === 'replies'
 			? 'No replies yet.'

@@ -159,7 +159,14 @@ export const posts = pgTable(
 		// pinned by staff to the top of the home timeline for everyone; null when not pinned
 		timeline_pinned_at: timestamptz('timeline_pinned_at')
 	},
-	(t) => [index('posts_quote_of').on(t.quote_of)]
+	(t) => [
+		index('posts_quote_of').on(t.quote_of),
+		// a profile's posts newest first, and a post's replies (replies_count)
+		index('posts_user_created').on(t.user_id, t.created_at),
+		index('posts_reply_to').on(t.reply_to),
+		// post search: content ILIKE '%q%' (pg_trgm, created in 0057_post_search_extension)
+		index('posts_content_trgm').using('gin', t.content.op('gin_trgm_ops'))
+	]
 );
 
 // A poll attached to a post: one vote per profile, changeable until ends_at.
