@@ -1,7 +1,8 @@
 import { asc, count, desc, eq, gt, ilike, like, or, sql } from 'drizzle-orm';
 import { MAX_HASHTAG_LENGTH, normalizeTag } from '#lib/hashtags.js';
-import type { HashtagResult, UserResult } from '#lib/types.js';
+import type { HashtagResult, Post, User, UserResult } from '#lib/types.js';
 import { db, post_hashtags, posts, users } from './db/index.js';
+import { getPosts } from './posts.js';
 
 export const MAX_QUERY_LENGTH = 64;
 const TRENDING_DAYS = 7;
@@ -74,6 +75,39 @@ export async function search(q: string, limit: number) {
 		q.startsWith('@') ? [] : searchHashtags(q, limit)
 	]);
 	return { query: q, users, hashtags };
+}
+
+/**
+ * Posts and replies whose text contains `q` (case insensitive), newest first, `limit + 1` of them
+ * (the extra one tells there is more). `username` keeps to one profile's; null when that profile
+ * doesn't exist.
+ */
+export async function searchPosts(
+	raw: string,
+	username: string | null,
+	viewer: Pick<User, 'id'> | null,
+	limit: number,
+	offset: number
+): Promise<Post[] | null> {
+	const q = raw.trim().slice(0, MAX_QUERY_LENGTH);
+	let authorId: number | undefined;
+	if (username) {
+		const [author] = await db
+			.select({ id: users.id })
+			.from(users)
+			.where(eq(users.username, username));
+		if (!author) return null;
+		authorId = author.id;
+	}
+	if (!q) return [];
+	return getPosts({
+		loggedUser: viewer,
+		fromUser: authorId != null ? { id: authorId } : null,
+		where: ilike(posts.content, '%' + escapeLike(q) + '%'),
+		order: 'DESC',
+		limit: limit + 1,
+		offset
+	});
 }
 
 /**

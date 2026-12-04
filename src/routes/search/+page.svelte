@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { PageProps } from './$types';
 	import Avatar from '#lib/components/Avatar.svelte';
+	import Posts from '#lib/components/Posts.svelte';
 	import { hashtagHref } from '#lib/hashtags.js';
 	import { profileHover } from '#lib/profileCard.svelte.js';
 
@@ -8,7 +9,9 @@
 
 	const nf = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
 
-	const nothing = $derived(data.users.length === 0 && data.hashtags.length === 0);
+	const nothing = $derived(
+		data.users.length === 0 && data.hashtags.length === 0 && data.posts.length === 0
+	);
 </script>
 
 <!-- touch devices have the search bar in the top row (MobileHeader) instead -->
@@ -18,7 +21,7 @@
 		type="search"
 		name="q"
 		value={data.query}
-		placeholder="Search people and #hashtags"
+		placeholder="Search people, posts and #hashtags"
 		maxlength="64"
 		aria-label="Search"
 	/>
@@ -61,6 +64,14 @@
 		<section class="mb-10 flex flex-col gap-3">
 			<h3>Hashtags</h3>
 			{@render hashtagList()}
+		</section>
+	{/if}
+	{#if data.posts.length}
+		<section class="flex flex-col gap-3">
+			<h3>Posts</h3>
+			{#key data.source}
+				<Posts source={data.source} next={data.next} posts={data.posts} showReplyTo />
+			{/key}
 		</section>
 	{/if}
 {/if}

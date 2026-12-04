@@ -12,6 +12,9 @@
 	import { openReport } from '#lib/report.svelte.js';
 	import Flag from '@lucide/svelte/icons/flag';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import SearchIcon from '@lucide/svelte/icons/search';
+	import X from '@lucide/svelte/icons/x';
+	import { tick } from 'svelte';
 	import SongCard from '#lib/components/SongCard.svelte';
 	import { page } from '$app/state';
 	import ProfilePicker from '#lib/components/ProfilePicker.svelte';
@@ -28,6 +31,23 @@
 	let bio = $derived(data.bio);
 	let website = $derived(data.website);
 	let followBusy = $state(false);
+
+	// ---- search within the profile's posts and replies (?q=, in place of the tabs)
+	// writable derived: closed again by every navigation (another tab or profile, a cleared search)
+	let searchOpen = $derived.by(() => {
+		void data;
+		return false;
+	});
+	let searchInput: HTMLInputElement | undefined = $state();
+	const searching = $derived(!!data.query || searchOpen);
+	const tab = $derived(data.query ? null : data.tab);
+
+	async function toggleSearch() {
+		if (data.query) return searchInput?.focus();
+		searchOpen = !searchOpen;
+		await tick();
+		searchInput?.focus();
+	}
 
 	const tabClass = (active: boolean) =>
 		`flex-1 border-b-2 p-2.5 text-center text-foreground hover:no-underline ${
@@ -257,36 +277,102 @@
 <!-- tabs swap in place: switching doesn't add history entries to step back through -->
 <nav class="mb-5 flex">
 	<a
-		class={tabClass(data.tab === 'posts')}
+		class={tabClass(tab === 'posts')}
 		href={withAs(`/@${profile.username}`)}
 		data-sveltekit-noscroll
 		data-sveltekit-replacestate
-		aria-current={data.tab === 'posts' ? 'page' : undefined}>Posts</a
+		aria-current={tab === 'posts' ? 'page' : undefined}>Posts</a
 	>
 	<a
-		class={tabClass(data.tab === 'replies')}
+		class={tabClass(tab === 'replies')}
 		href={withAs(`/@${profile.username}?tab=replies`)}
 		data-sveltekit-noscroll
 		data-sveltekit-replacestate
-		aria-current={data.tab === 'replies' ? 'page' : undefined}>Replies</a
+		aria-current={tab === 'replies' ? 'page' : undefined}>Replies</a
 	>
 	<a
-		class={tabClass(data.tab === 'regiorgs')}
+		class={tabClass(tab === 'regiorgs')}
 		href={withAs(`/@${profile.username}?tab=regiorgs`)}
 		data-sveltekit-noscroll
 		data-sveltekit-replacestate
-		aria-current={data.tab === 'regiorgs' ? 'page' : undefined}>Regiorgios</a
+		aria-current={tab === 'regiorgs' ? 'page' : undefined}>Regiorgios</a
 	>
+	{#if $user}
+		<!-- icon-only, like the composer's controls: opens the field below -->
+		<button
+			type="button"
+			class="flex cursor-pointer items-center border-b-2 p-2.5 text-foreground {searching
+				? 'border-accent'
+				: 'border-transparent opacity-60 hover:opacity-100'}"
+			title="Search @{profile.username}'s posts"
+			aria-label="Search @{profile.username}'s posts and replies"
+			aria-expanded={searching}
+			onclick={toggleSearch}><SearchIcon size={20} /></button
+		>
+	{/if}
 </nav>
 
-{#if pinned}
+{#if $user && searching}
+	<!-- a GET form: the query is in the url (?q=), so back and a reload keep it. like the tabs it
+		swaps the list in place instead of adding history entries -->
+	<form
+		class="mb-5 flex items-center gap-2.5 border-b border-foreground"
+		action="/@{profile.username}"
+		role="search"
+		data-sveltekit-replacestate
+		data-sveltekit-noscroll
+		data-sveltekit-keepfocus
+	>
+		{#if actingAs()}
+			<input type="hidden" name="as" value={actingAs()?.username} />
+		{/if}
+		<SearchIcon size={20} class="shrink-0 text-muted" />
+		<input
+			bind:this={searchInput}
+			class="w-full bg-transparent py-2.5 outline-none [&::-webkit-search-cancel-button]:appearance-none"
+			type="search"
+			name="q"
+			value={data.query}
+			placeholder="Search @{profile.username}'s posts and replies"
+			maxlength="64"
+			autocomplete="off"
+			aria-label="Search @{profile.username}'s posts and replies"
+			onkeydown={(e) => {
+				if (e.key === 'Escape' && !data.query) searchOpen = false;
+			}}
+		/>
+		{#if data.query}
+			<a
+				class="group flex shrink-0 hover:no-underline"
+				href={withAs(`/@${profile.username}`)}
+				data-sveltekit-replacestate
+				data-sveltekit-noscroll
+				title="Clear search"
+				aria-label="Clear search"><X size={20} class="text-muted group-hover:text-foreground" /></a
+			>
+		{:else}
+			<button
+				type="button"
+				class="group flex shrink-0 cursor-pointer"
+				title="Close search"
+				aria-label="Close search"
+				onclick={() => (searchOpen = false)}
+				><X size={20} class="text-muted group-hover:text-foreground" /></button
+			>
+		{/if}
+	</form>
+{/if}
+
+{#if pinned && !data.query}
 	{#key pinned.id}
 		<Post pinned post={pinned} onpostdeleted={() => (pinned = null)} />
 	{/key}
 {/if}
-{#if data.posts.length === 0 && !pinned}
+{#if data.posts.length === 0 && (!pinned || data.query)}
 	<p class="text-center text-muted">
-		{data.tab === 'replies'
+		{data.query
+			? `Nothing found for “${data.query}”.`
+			: data.tab === 'replies'
 			? 'No replies yet.'
 			: data.tab === 'regiorgs'
 			? 'No regiorgios yet.'
@@ -297,7 +383,7 @@
 	<Posts
 		source={data.source}
 		next={data.next}
-		showReplyTo={data.tab === 'replies'}
+		showReplyTo={data.tab === 'replies' || !!data.query}
 		posts={data.posts}
 	/>
 {/key}
