@@ -986,6 +986,13 @@ export const v1Groups: V1Group[] = [
 			},
 			{
 				method: 'GET',
+				path: '/api/v1/search/posts?q=&user=',
+				auth: 'signed in',
+				summary:
+					'paginated posts and replies whose text contains `q` (3 characters or more), newest first; `user` keeps to one profile. 60 a minute'
+			},
+			{
+				method: 'GET',
 				path: '/api/v1/search/users?q=',
 				auth: 'signed in',
 				summary: 'username / name prefix, for mention pickers'

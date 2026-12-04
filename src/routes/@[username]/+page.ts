@@ -49,11 +49,15 @@ async function loadProfile(
 	const name = encodeURIComponent(username.toLowerCase());
 	const asked = url.searchParams.get('tab');
 	const tab = asked === 'replies' || asked === 'regiorgs' ? asked : 'posts';
-	const source = `/api/v1/users/${name}/posts?tab=${tab}&limit=${PAGE_SIZE}`;
+	// ?q=: its posts and replies containing q, in place of the tab (searching needs signing in)
+	const query = (url.searchParams.get('q') ?? '').trim();
+	const source = query
+		? `/api/v1/search/posts?user=${name}&q=${encodeURIComponent(query)}&limit=${PAGE_SIZE}`
+		: `/api/v1/users/${name}/posts?tab=${tab}&limit=${PAGE_SIZE}`;
 	const [profile, page, pinned] = await Promise.all([
 		apiGet<Profile>(fetch, `/users/${name}`, { login: false, as }),
-		apiGet<Page<Post>>(fetch, source.slice('/api/v1'.length), { login: false, as }),
-		tab === 'posts'
+		apiGet<Page<Post>>(fetch, source.slice('/api/v1'.length), { login: !!query, as }),
+		tab === 'posts' && !query
 			? apiGet<{ post: Post | null }>(fetch, `/users/${name}/pinned`, { login: false, as })
 			: { post: null }
 	]);
@@ -69,6 +73,7 @@ async function loadProfile(
 		website: profile.website,
 		song: profile.profile_song ?? null,
 		tab,
+		query,
 		posts: page.items,
 		next: page.next_cursor,
 		source,

@@ -767,6 +767,12 @@ GET /search?q=&limit=                 signed in
   { "query", "users": [User], "hashtags": [ { "tag", "posts": 12 } ] }. limit per kind,
   default 5, at most 20. "#tea" searches only hashtags, "@al" only users; an empty q lists
   the trending hashtags of the last 7 days.
+GET /search/posts?q=&user=&limit=&cursor=   signed in
+  Paginated Posts (replies included) whose text contains q, case insensitive, newest first.
+  q is matched literally, 3 to 64 characters; a shorter q (or none) gives an empty page.
+  user=<username>
+  keeps to that profile's posts and replies (404 "User not found" when there is none).
+  limit default 20, at most 100. 60 searches a minute per profile (429).
 GET /search/users?q=&limit=           signed in
   Profiles whose username or name starts with q (for @mention pickers), the newest when q
   is empty. Default 6, at most 20. A page with next_cursor null.

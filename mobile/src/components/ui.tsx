@@ -252,7 +252,8 @@ export function TabRow<T extends string>({
 	onChange
 }: {
 	tabs: { value: T; label: string }[];
-	value: T;
+	/** null: none of them (a search shows in their place) */
+	value: T | null;
 	onChange: (value: T) => void;
 }) {
 	return (
