@@ -33,9 +33,10 @@
 	let followBusy = $state(false);
 
 	// ---- search within the profile's posts and replies (?q=, in place of the tabs)
-	// writable derived: closed again by every navigation (another tab or profile, a cleared search)
+	// writable derived: closed again when the url changes (another tab or profile, a cleared
+	// search), but not when a like or a follow reloads the data (invalidate keeps the url)
 	let searchOpen = $derived.by(() => {
-		void data;
+		void page.url.href;
 		return false;
 	});
 	let searchInput: HTMLInputElement | undefined = $state();
