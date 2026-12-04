@@ -6,10 +6,12 @@ import { PostCard } from '@/components/PostCard';
 import { PostList } from '@/components/PostList';
 import { HomePager } from '@/components/HomePager';
 import { Inbox } from '@/components/Inbox';
+import { NotificationsPage } from '@/components/NotificationsPage';
+import { SearchPage } from '@/components/SearchPage';
 import { Notice, TabRow } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useBus } from '@/lib/bus';
-import { setHomeFocused, useHomePageNumber } from '@/lib/homePage';
+import { PAGE_TITLES, setHomeFocused, useHomePageNumber } from '@/lib/homePage';
 import { usePostSync } from '@/lib/posts';
 import { useSession } from '@/lib/session';
 import { colors } from '@/lib/theme';
@@ -19,14 +21,15 @@ import * as SecureStore from 'expo-secure-store';
 
 type Feed = 'all' | 'following';
 
-// the feed, and a swipe to the left away (like Instagram), the messages
+// the feed, and a swipe to the left away (like Instagram) the messages, then search and the
+// notifications: every section of the tab bar but the profile menu
 export default function Home() {
 	const page = useHomePageNumber();
 	const navigation = useNavigation();
 	useEffect(() => {
-		navigation.setOptions({ title: page === 1 ? 'Messages' : 'Home' });
+		navigation.setOptions({ title: PAGE_TITLES[page] });
 	}, [navigation, page]);
-	// the tab bar lights up the messages icon while they show here
+	// the tab bar lights up the icon of the page shown here
 	useFocusEffect(
 		useCallback(() => {
 			setHomeFocused(true);
@@ -35,7 +38,12 @@ export default function Home() {
 	);
 	// made once: the same elements each render, so turning the page doesn't re-render either list
 	const pages = useMemo(
-		() => [<Feed key="feed" />, <Inbox key="inbox" />] as [React.ReactNode, React.ReactNode],
+		() => [
+			<Feed key="feed" />,
+			<Inbox key="inbox" />,
+			<SearchPage key="search" />,
+			<NotificationsPage key="notifications" />
+		],
 		[]
 	);
 	return <HomePager pages={pages} />;

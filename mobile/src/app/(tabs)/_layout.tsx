@@ -8,7 +8,7 @@ import { UpdateRing } from '@/components/AppUpdate';
 import { toast } from '@/components/overlays';
 import { Avatar } from '@/components/ui';
 import { errorMessage } from '@/lib/api';
-import { getHomePage, setHomePage, useHomePage } from '@/lib/homePage';
+import { getHomePage, setHomePage, useHomePage, type HomePage } from '@/lib/homePage';
 import { useSession } from '@/lib/session';
 import { colors, fonts, TAB_BAR_HEIGHT, TAB_BAR_PADDING_TOP } from '@/lib/theme';
 
@@ -20,10 +20,19 @@ const badge = (count: number) => (count > 99 ? '99+' : count > 0 ? count : undef
 
 export default function TabsLayout() {
 	const { me, unread, canSwitchBack, switchBack } = useSession();
-	// home and messages share the home tab (HomePager), so their icons follow its page
+	// home, messages, search and notifications share the home tab (HomePager), so their icons
+	// follow its page
 	const home = useHomePage();
-	const homeActive = home.focused && home.page === 0;
-	const messagesActive = home.focused && home.page === 1;
+	const active = (page: HomePage) => home.focused && home.page === page;
+	const homeActive = active(0);
+	const messagesActive = active(1);
+	// a tab press on a page of the pager only turns it (sliding over when it shows)
+	const openPage = (page: HomePage) => (e: { preventDefault: () => void }) => {
+		e.preventDefault();
+		const { focused } = getHomePage();
+		setHomePage(page, focused);
+		if (!focused) router.navigate('/');
+	};
 	const insets = useSafeAreaInsets();
 	const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const switching = useRef(false);
@@ -85,7 +94,7 @@ export default function TabsLayout() {
 			<Tabs.Screen
 				name="index"
 				listeners={{
-					// on the messages page, home slides back to the feed (instead of scrolling it to the top)
+					// on another page, home slides back to the feed (instead of scrolling it to the top)
 					tabPress: (e) => {
 						const { page, focused } = getHomePage();
 						if (page === 0) return;
@@ -107,15 +116,8 @@ export default function TabsLayout() {
 			/>
 			<Tabs.Screen
 				name="messages"
-				// the messages are the home tab's second page: this tab only opens it
-				listeners={{
-					tabPress: (e) => {
-						e.preventDefault();
-						const { focused } = getHomePage();
-						setHomePage(1, focused);
-						if (!focused) router.navigate('/');
-					}
-				}}
+				// the messages are a page of the home tab: this tab only opens it
+				listeners={{ tabPress: openPage(1) }}
 				options={{
 					title: 'Messages',
 					// only ever shown for a moment, on the way to the home tab
@@ -133,22 +135,34 @@ export default function TabsLayout() {
 			/>
 			<Tabs.Screen
 				name="search"
+				listeners={{ tabPress: openPage(2) }}
 				options={{
 					title: 'Search',
+					animation: 'none',
 					tabBarAccessibilityLabel: 'Search',
-					tabBarIcon: ({ color, focused }) => (
-						<Search size={24} color={color} strokeWidth={focused ? 2.5 : 2} />
+					tabBarIcon: () => (
+						<Search
+							size={24}
+							color={active(2) ? colors.accent : colors.foreground}
+							strokeWidth={active(2) ? 2.5 : 2}
+						/>
 					)
 				}}
 			/>
 			<Tabs.Screen
 				name="notifications"
+				listeners={{ tabPress: openPage(3) }}
 				options={{
 					title: 'Notifications',
+					animation: 'none',
 					tabBarAccessibilityLabel: 'Notifications',
 					tabBarBadge: badge(unread.notifications),
-					tabBarIcon: ({ color, focused }) => (
-						<Bell size={24} color={color} strokeWidth={focused ? 2.5 : 2} />
+					tabBarIcon: () => (
+						<Bell
+							size={24}
+							color={active(3) ? colors.accent : colors.foreground}
+							strokeWidth={active(3) ? 2.5 : 2}
+						/>
 					)
 				}}
 			/>
