@@ -31,6 +31,12 @@ export const SETTLE_MS = 350;
 
 const LAST = (HOME_PAGES - 1) as HomePage;
 
+// a plain function the swipe's worklet can call back: the Keyboard object itself can't be copied
+// to the UI thread
+function dismissKeyboard() {
+	Keyboard.dismiss();
+}
+
 /** the page and its neighbours, the ones a swipe can show next */
 function around(page: HomePage) {
 	return [page - 1, page, page + 1].filter((p) => p >= 0 && p <= LAST);
@@ -83,7 +89,7 @@ export function HomePager({ pages }: { pages: readonly React.ReactNode[] }) {
 			'worklet';
 			cancelAnimation(x);
 			// the search box's keyboard doesn't follow it to the other pages
-			scheduleOnRN(Keyboard.dismiss);
+			scheduleOnRN(dismissKeyboard);
 			from.value = target.value;
 			// from where the finger is now, not where it touched down, so the page doesn't jump by the
 			// distance it took to tell a swipe from a scroll

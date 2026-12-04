@@ -7,6 +7,7 @@ import { PostList } from '@/components/PostList';
 import { HomePager } from '@/components/HomePager';
 import { Inbox } from '@/components/Inbox';
 import { NotificationsPage } from '@/components/NotificationsPage';
+import { ProfileView } from '@/components/ProfileView';
 import { SearchPage } from '@/components/SearchPage';
 import { Notice, TabRow } from '@/components/ui';
 import { api } from '@/lib/api';
@@ -21,14 +22,18 @@ import * as SecureStore from 'expo-secure-store';
 
 type Feed = 'all' | 'following';
 
-// the feed, and a swipe to the left away (like Instagram) the messages, then search and the
-// notifications: every section of the tab bar but the profile menu
+// the feed, and a swipe to the left away (like Instagram) the messages, then search, the
+// notifications and your profile: every section of the tab bar
 export default function Home() {
 	const page = useHomePageNumber();
 	const navigation = useNavigation();
+	const { me } = useSession();
+	const username = me?.user.username;
 	useEffect(() => {
-		navigation.setOptions({ title: PAGE_TITLES[page] });
-	}, [navigation, page]);
+		navigation.setOptions({
+			title: page === 4 && username ? `@${username}` : PAGE_TITLES[page]
+		});
+	}, [navigation, page, username]);
 	// the tab bar lights up the icon of the page shown here
 	useFocusEffect(
 		useCallback(() => {
@@ -42,11 +47,19 @@ export default function Home() {
 			<Feed key="feed" />,
 			<Inbox key="inbox" />,
 			<SearchPage key="search" />,
-			<NotificationsPage key="notifications" />
+			<NotificationsPage key="notifications" />,
+			<OwnProfile key="profile" />
 		],
 		[]
 	);
 	return <HomePager pages={pages} />;
+}
+
+/** the profile in use, as the pager's last page: a switch of profile shows the new one afresh */
+function OwnProfile() {
+	const { me } = useSession();
+	const username = me?.user.username;
+	return username ? <ProfileView key={username} username={username} embedded /> : null;
 }
 
 function Feed() {
