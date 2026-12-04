@@ -22,7 +22,8 @@ export function PostList({
 	header,
 	empty = 'Nothing here yet.',
 	onRefresh,
-	list
+	list,
+	search = false
 }: {
 	path: string;
 	header?: React.ReactElement | null;
@@ -31,6 +32,8 @@ export function PostList({
 	onRefresh?: () => void;
 	/** the list's state when the screen needs it too (adding new posts) */
 	list?: ReturnType<typeof usePaged<Post>>;
+	/** under a search field: taps work with the keyboard up, scrolling puts it away */
+	search?: boolean;
 }) {
 	const as = useActingAs();
 	const own = usePaged<Post>(list ? null : path, (p) => p.id, undefined, as);
@@ -61,6 +64,8 @@ export function PostList({
 					{...refreshColors}
 				/>
 			}
+			keyboardShouldPersistTaps={search ? 'handled' : undefined}
+			keyboardDismissMode={search ? 'on-drag' : undefined}
 			contentContainerStyle={{ paddingBottom: 90 }}
 		/>
 	);
