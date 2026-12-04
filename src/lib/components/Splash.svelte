@@ -17,6 +17,6 @@
 		aria-hidden="true"
 		out:fade={{ duration: 200 }}
 	>
-		<img src="/icons/icon-512.png" alt="" class="size-[20vmin] max-w-40 rounded-[22%]" />
+		<img src="/icons/splash.png" alt="" class="size-[20vmin] max-w-40" />
 	</div>
 {/if}
