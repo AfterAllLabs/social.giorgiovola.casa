@@ -1,7 +1,16 @@
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
 import { Stack } from 'expo-router/stack';
-import { Bot, ChevronDown, Ellipsis, Flag, Link as LinkIcon, Shield } from 'lucide-react-native';
+import {
+	Bot,
+	ChevronDown,
+	Ellipsis,
+	Flag,
+	Link as LinkIcon,
+	Search,
+	Shield,
+	X
+} from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { pickProfile, showMenu, toast, viewImages } from '@/components/overlays';
@@ -15,6 +24,7 @@ import {
 	Button,
 	ErrorBanner,
 	IconButton,
+	Input,
 	Loading,
 	Notice,
 	TabRow,
@@ -25,6 +35,7 @@ import { api, auth, avatarImage, errorMessage } from '@/lib/api';
 import { useBus } from '@/lib/bus';
 import { count, shortDate, websiteLabel } from '@/lib/format';
 import { actionHref, moderate, untilLabel } from '@/lib/moderation';
+import { MIN_POST_QUERY, postSearchPath, useSettled } from '@/lib/postSearch';
 import { usePostSync } from '@/lib/posts';
 import { useKnownProfiles } from '@/lib/profilesStore';
 import { useSession } from '@/lib/session';
@@ -53,7 +64,17 @@ export function ProfileView({
 	const [error, setError] = useState<string | null>(null);
 	const [tab, setTab] = useState<Tab>('posts');
 	const [busy, setBusy] = useState(false);
+	// search within the profile's posts and replies, in place of the tabs from 3 characters
+	const [searchOpen, setSearchOpen] = useState(false);
+	const [query, setQuery] = useState('');
+	const settled = useSettled(query.trim());
+	const searchPath = searchOpen ? postSearchPath(settled, username) : null;
 	usePostSync(setPinned);
+
+	function closeSearch() {
+		setSearchOpen(false);
+		setQuery('');
+	}
 
 	const load = useCallback(async () => {
 		try {
@@ -314,16 +335,66 @@ export function ProfileView({
 					</View>
 				) : null}
 			</View>
-			<TabRow
-				tabs={[
-					{ value: 'posts', label: 'Posts' },
-					{ value: 'replies', label: 'Replies' },
-					{ value: 'regiorgs', label: 'Regiorgios' }
-				]}
-				value={tab}
-				onChange={setTab}
-			/>
-			{tab === 'posts' ? pinned.map((post) => <PostCard key={post.id} post={post} />) : null}
+			<View style={{ flexDirection: 'row' }}>
+				<View style={{ flex: 1 }}>
+					<TabRow
+						tabs={[
+							{ value: 'posts', label: 'Posts' },
+							{ value: 'replies', label: 'Replies' },
+							{ value: 'regiorgs', label: 'Regiorgios' }
+						]}
+						value={searchPath ? null : tab}
+						onChange={(value) => {
+							closeSearch();
+							setTab(value);
+						}}
+					/>
+				</View>
+				{me ? (
+					<Pressable
+						accessibilityRole="button"
+						accessibilityLabel={`Search @${username}'s posts and replies`}
+						accessibilityState={{ expanded: searchOpen }}
+						onPress={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
+						style={{
+							justifyContent: 'center',
+							paddingHorizontal: 15,
+							borderBottomWidth: 2,
+							borderBottomColor: searchOpen ? colors.accent : 'transparent',
+							opacity: searchOpen ? 1 : 0.6
+						}}
+					>
+						<Search size={20} color={colors.foreground} />
+					</Pressable>
+				) : null}
+			</View>
+			{searchOpen ? (
+				<View style={{ paddingHorizontal: 20, paddingTop: 10, gap: 5 }}>
+					<View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+						<Input
+							value={query}
+							onChangeText={setQuery}
+							placeholder={`Search @${username}'s posts and replies`}
+							autoFocus
+							autoCorrect={false}
+							returnKeyType="search"
+							maxLength={64}
+							style={{ flex: 1 }}
+						/>
+						<IconButton label="Close search" onPress={closeSearch}>
+							<X size={20} color={colors.muted} />
+						</IconButton>
+					</View>
+					{query.trim() && [...query.trim()].length < MIN_POST_QUERY ? (
+						<Txt size={13} muted>
+							Type at least {MIN_POST_QUERY} characters to search.
+						</Txt>
+					) : null}
+				</View>
+			) : null}
+			{tab === 'posts' && !searchPath
+				? pinned.map((post) => <PostCard key={post.id} post={post} />)
+				: null}
 		</View>
 	);
 
@@ -333,10 +404,17 @@ export function ProfileView({
 				{embedded ? null : <Stack.Screen options={{ title: `@${profile.username}` }} />}
 				<ViewingAsBar as={as} />
 				<PostList
-					path={`users/${username}/posts?tab=${tab}`}
+					path={searchPath ?? `users/${username}/posts?tab=${tab}`}
 					header={header}
 					onRefresh={load}
-					empty={tab === 'posts' && pinned.length ? '' : 'Nothing here yet.'}
+					empty={
+						searchPath
+							? `Nothing found for “${settled}”.`
+							: tab === 'posts' && pinned.length
+							? ''
+							: 'Nothing here yet.'
+					}
+					search={searchOpen}
 				/>
 			</View>
 		</ActingAsProvider>

@@ -95,8 +95,7 @@ export function SearchPage() {
 		</View>
 	);
 	// the empty line only when there is nothing above it either
-	const empty =
-		!results || found ? '' : trending ? 'No trending hashtags yet.' : 'Nothing found.';
+	const empty = !results || found ? '' : trending ? 'No trending hashtags yet.' : 'Nothing found.';
 	return (
 		<ActingAsProvider value={as}>
 			<View style={{ flex: 1 }}>
