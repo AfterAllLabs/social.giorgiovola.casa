@@ -1,6 +1,8 @@
-// generates the iOS PWA startup images (static/splash/*.png) and prints the matching <link> tags
-// for src/app.html. iOS ignores the manifest for its launch screen and wants one image per
-// device size. run with `bun scripts/splash.ts` after changing the logo or the background
+// generates the launch screens: the iOS PWA startup images (static/splash/*.png, printing the
+// matching <link> tags for src/app.html, since iOS ignores the manifest for its launch screen and
+// wants one image per device size), the logo the web splash shows over them
+// (static/icons/splash.png) and the mobile app's splash image (mobile/assets/splash-icon.png).
+// run with `bun scripts/splash.ts` after changing the logo or the background
 import sharp from 'sharp';
 import { mkdir } from 'node:fs/promises';
 
@@ -27,7 +29,41 @@ const DEVICES: [number, number, number][] = [
 	[768, 1024, 2] // iPad, iPad mini
 ];
 
+// the logo rounded like the app icon. rounding the square logo alone would cut its frame off at
+// the corners, so the frame is drawn again along the rounded edge
+async function roundedLogo(size: number) {
+	const radius = size * 0.22;
+	// the logo's frame is 12px of its 512
+	const frame = (size * 12) / 512;
+	const mask = Buffer.from(
+		`<svg width="${size}" height="${size}"><rect width="${size}" height="${size}" rx="${radius}"/></svg>`
+	);
+	const border = Buffer.from(
+		`<svg width="${size}" height="${size}"><rect x="${frame / 2}" y="${frame / 2}" width="${
+			size - frame
+		}" height="${size - frame}" rx="${
+			radius - frame / 2
+		}" fill="none" stroke="#ffe9e9" stroke-width="${frame}"/></svg>`
+	);
+	return sharp(LOGO)
+		.resize(size, size)
+		.composite([
+			{ input: mask, blend: 'dest-in' },
+			{ input: border, blend: 'over' }
+		])
+		.png()
+		.toBuffer();
+}
+
 await mkdir('static/splash', { recursive: true });
+
+await sharp(await roundedLogo(512)).toFile('static/icons/splash.png');
+// expo-splash-screen centres this on the background; the logo takes the middle 48%, which keeps
+// it inside the circle Android 12+ crops the splash icon to
+await sharp({ create: { width: 1024, height: 1024, channels: 4, background: '#00000000' } })
+	.composite([{ input: await roundedLogo(490), gravity: 'center' }])
+	.png()
+	.toFile('mobile/assets/splash-icon.png');
 
 const tags: string[] = [];
 for (const [w, h, ratio] of DEVICES) {
@@ -35,16 +71,7 @@ for (const [w, h, ratio] of DEVICES) {
 	const height = h * ratio;
 	// a fifth of the shorter side, rounded like the app icon
 	const size = Math.round(Math.min(width, height) * 0.2);
-	const mask = Buffer.from(
-		`<svg width="${size}" height="${size}"><rect width="${size}" height="${size}" rx="${
-			size * 0.22
-		}"/></svg>`
-	);
-	const logo = await sharp(LOGO)
-		.resize(size, size)
-		.composite([{ input: mask, blend: 'dest-in' }])
-		.png()
-		.toBuffer();
+	const logo = await roundedLogo(size);
 	const file = `splash/${width}x${height}.png`;
 	await sharp({ create: { width, height, channels: 3, background: BACKGROUND } })
 		.composite([{ input: logo, gravity: 'center' }])
