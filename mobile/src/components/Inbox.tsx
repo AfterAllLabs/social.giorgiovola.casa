@@ -1,13 +1,12 @@
-import { router, useFocusEffect } from 'expo-router';
+import { router } from 'expo-router';
 import { BellOff, SquarePen, Users } from 'lucide-react-native';
 import { useCallback, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, View } from 'react-native';
 import { refreshColors } from '@/components/PostList';
-import { SETTLE_MS } from '@/components/HomePager';
+import { usePageShown } from '@/components/HomePager';
 import { Avatar, Button, ListState, Txt } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
 import { useBus } from '@/lib/bus';
-import { getHomePage, subscribeHomePage } from '@/lib/homePage';
 import { timeAgo } from '@/lib/format';
 import { colors } from '@/lib/theme';
 import type { DirectConversation, GroupConversation } from '@/lib/types';
@@ -39,35 +38,9 @@ export function Inbox() {
 		}
 	}, []);
 
-	// fresh each time the page is opened; once there are chats to show, only after the slide, so
-	// the list doesn't re-render while it moves. watched without state, so turning the page doesn't
-	// re-render the list either
-	const loaded = useRef(false);
-	useFocusEffect(
-		useCallback(() => {
-			let later: ReturnType<typeof setTimeout> | undefined;
-			let shown = false;
-			const update = () => {
-				const now = getHomePage().page === 1;
-				if (now === shown) return;
-				shown = now;
-				clearTimeout(later);
-				if (!now) return;
-				if (!loaded.current) {
-					loaded.current = true;
-					load();
-					return;
-				}
-				later = setTimeout(load, SETTLE_MS);
-			};
-			update();
-			const unsubscribe = subscribeHomePage(update);
-			return () => {
-				unsubscribe();
-				clearTimeout(later);
-			};
-		}, [load])
-	);
+	// fresh each time the page is opened; after the first time only after the slide, so the list
+	// doesn't re-render while it moves
+	usePageShown(1, load);
 
 	// anything that changes a preview or an unread count: reload, once per burst
 	const soon = () => {

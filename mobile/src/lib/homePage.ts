@@ -1,11 +1,15 @@
 import { useSyncExternalStore } from 'react';
 
 /**
- * Home and Messages are two pages of one pager on the home tab (HomePager), like Instagram's
- * feed and messages: this is which one shows, shared with the tab bar (icons, tab presses) and
- * the /messages route, which only opens the second page.
+ * Home, Messages, Search and Notifications are the pages of one pager on the home tab
+ * (HomePager), in the tab bar's order, so a swipe moves between neighbouring sections: this is
+ * which one shows, shared with the tab bar (icons, tab presses) and the /messages, /search and
+ * /notifications routes, which only open their page.
  */
-export type HomePage = 0 | 1;
+export type HomePage = 0 | 1 | 2 | 3;
+
+export const HOME_PAGES = 4;
+export const PAGE_TITLES = ['Home', 'Messages', 'Search', 'Notifications'] as const;
 
 type State = { page: HomePage; animate: boolean; focused: boolean };
 
