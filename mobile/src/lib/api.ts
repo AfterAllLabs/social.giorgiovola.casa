@@ -1,3 +1,4 @@
+import { deleteShrunk, shrinkPhoto } from './shrinkPhoto';
 import type { Page } from './types';
 
 // which instance and token requests use. set by the session (src/lib/session.tsx)
@@ -117,8 +118,9 @@ export const errorMessage = (e: unknown) =>
 	e instanceof Error ? e.message : 'Something went wrong.';
 
 /**
- * Uploads a picked image (POST /uploads, raw bytes) and answers its upload id. Through
- * XMLHttpRequest rather than fetch, which can't report how much of the body went out.
+ * Uploads a picked image (POST /uploads, raw bytes) and answers its upload id. A photo is first
+ * shrunk to what the server keeps (shrinkPhoto). Through XMLHttpRequest rather than fetch, which
+ * can't report how much of the body went out.
  */
 export async function uploadImage(
 	image: { uri: string; mimeType?: string | null },
@@ -130,6 +132,18 @@ export async function uploadImage(
 		/** the profile the upload belongs to (a staged upload is the uploading profile's) */
 		as?: string | null;
 	} = {}
+) {
+	const shrunk = await shrinkPhoto(image);
+	try {
+		return await sendImage(shrunk.image, options);
+	} finally {
+		if (shrunk.temporary) deleteShrunk(shrunk.image.uri);
+	}
+}
+
+async function sendImage(
+	image: { uri: string; mimeType?: string | null },
+	options: Parameters<typeof uploadImage>[1] = {}
 ) {
 	let data: Blob;
 	try {

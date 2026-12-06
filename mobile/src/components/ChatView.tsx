@@ -505,11 +505,14 @@ export function ChatView(props: Props) {
 			setPending((now) => now.filter((p) => p.key !== draft.key));
 		};
 		const sendOnce = async () => {
-			const uploads: string[] = [];
-			for (const [i, image] of draft.images.entries()) {
-				uploads.push(await uploadImage(image, { onProgress: (share) => setProgress(i, share) }));
-				setProgress(i, 2);
-			}
+			// side by side: one at a time leaves most of a phone's bandwidth unused
+			const uploads = await Promise.all(
+				draft.images.map(async (image, i) => {
+					const id = await uploadImage(image, { onProgress: (share) => setProgress(i, share) });
+					setProgress(i, 2);
+					return id;
+				})
+			);
 			return api<Message | GroupMessage>(`${base}/messages`, {
 				method: 'POST',
 				body: {

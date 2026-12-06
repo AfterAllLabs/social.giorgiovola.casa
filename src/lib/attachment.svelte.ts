@@ -1,3 +1,5 @@
+import { shrinkPhoto } from './shrinkPhoto.js';
+
 /** A failed upload, with the message to show. */
 export class UploadError extends Error {}
 
@@ -18,6 +20,10 @@ export class Attachment {
 	/** resolves to the id, rejects with a message to show when the upload fails */
 	done!: Promise<string>;
 	#xhr: XMLHttpRequest | null = null;
+	/** the file as it's sent, shrunk once (shrinkPhoto) and reused by every upload of it */
+	#small: Promise<File> | null = null;
+	/** bumped by every upload and discard, so a run still shrinking knows it's been replaced */
+	#run = 0;
 	/** the profile of the account it is uploaded as (X-Act-As), null: the profile in use */
 	#as: string | null;
 
@@ -38,10 +44,23 @@ export class Attachment {
 	/** (Re)starts the upload, also after the server let it expire. */
 	upload() {
 		this.#xhr?.abort();
+		const run = ++this.#run;
 		this.progress = 0;
 		this.id = null;
 		this.failed = false;
-		const done = new Promise<string>((resolve, reject) => {
+		this.#small ??= shrinkPhoto(this.file);
+		const done = this.#small.then((file) => this.#send(file, run));
+		this.done = done;
+		// a failure is handled where it's awaited; this also keeps it from being reported as unhandled
+		done.catch(() => {
+			if (this.done === done) this.failed = true;
+		});
+	}
+
+	#send(file: File, run: number) {
+		return new Promise<string>((resolve, reject) => {
+			// discarded or started again while it was being shrunk
+			if (run !== this.#run) return reject(new UploadError('Upload cancelled.'));
 			const xhr = new XMLHttpRequest();
 			this.#xhr = xhr;
 			xhr.open('POST', '/api/v1/uploads');
@@ -77,13 +96,8 @@ export class Attachment {
 			};
 			xhr.onabort = () => reject(new UploadError('Upload cancelled.'));
 			const body = new FormData();
-			body.set('image', this.file);
+			body.set('image', file);
 			xhr.send(body);
-		});
-		this.done = done;
-		// a failure is handled where it's awaited; this also keeps it from being reported as unhandled
-		done.catch(() => {
-			if (this.done === done) this.failed = true;
 		});
 	}
 
@@ -94,6 +108,7 @@ export class Attachment {
 
 	/** Removed before sending: stops the upload and deletes it from the server. */
 	discard() {
+		this.#run++;
 		this.#xhr?.abort();
 		this.release();
 		this.unstage();
