@@ -22,6 +22,7 @@
 	import AttachmentFrame from './AttachmentFrame.svelte';
 	import type { AttachItem } from '#lib/attachMenu.js';
 	import { Attachment, UploadError, uploadIds } from '#lib/attachment.svelte.js';
+	import { isPhoto } from '#lib/shrinkPhoto.js';
 	import { canEdit, editImage } from '#lib/photoEditor.svelte.js';
 	import QuoteCard from './QuoteCard.svelte';
 	import GifMedia from './GifMedia.svelte';
@@ -1026,7 +1027,8 @@
 				showError(`${file.name || 'That file'} is not an image.`);
 				continue;
 			}
-			if (file.size > MAX_BYTES) {
+			// a photo is shrunk before it's sent (and the server answers if it's still too big)
+			if (file.size > MAX_BYTES && !isPhoto(file)) {
 				showError(`${file.name || 'Image'} is too big, max size is 10mb.`);
 				continue;
 			}

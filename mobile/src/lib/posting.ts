@@ -91,24 +91,24 @@ export function startPost(options: {
 	set([...outgoing, { key, composer, owner, draft, progress: draft.images.map(() => 0) }]);
 	const [kind, id] = composer.split(':');
 	const upload = async () => {
-		const ids: string[] = [];
 		const setProgress = (i: number, share: number) => {
 			const progress = [...(outgoing.find((o) => o.key === key)?.progress ?? [])];
 			progress[i] = share;
 			update(key, { progress });
 		};
-		for (const [i, image] of draft.images.entries()) {
-			ids.push(
-				await uploadImage(image, {
+		// side by side: one at a time leaves most of a phone's bandwidth unused
+		return Promise.all(
+			draft.images.map(async (image, i) => {
+				const staged = await uploadImage(image, {
 					server: owner.server,
 					token,
 					as,
 					onProgress: (share) => setProgress(i, share)
-				})
-			);
-			setProgress(i, 2);
-		}
-		return ids;
+				});
+				setProgress(i, 2);
+				return staged;
+			})
+		);
 	};
 	const voice = draft.voice ?? null;
 	const who = { server: owner.server, token, as };
