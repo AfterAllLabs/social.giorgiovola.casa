@@ -5,6 +5,7 @@
 
 import { browser } from '$app/env';
 import { actingAs } from './actingAs.svelte.js';
+import { isOffline, noteResponse, OFFLINE_MESSAGE, unreachable } from './offline.svelte.js';
 
 export const API = '/api/v1';
 
@@ -83,11 +84,23 @@ export async function api<T = unknown>(
 	// cross-site writes that have no content type, and the API documents it for every client
 	if (json !== undefined || (body === undefined && init.method && init.method !== 'GET'))
 		headers.set('Content-Type', 'application/json');
-	const res = await fetch(path.startsWith('/') ? path : `${API}/${path}`, {
-		...init,
-		headers,
-		body: json !== undefined ? JSON.stringify(json) : body
-	});
+	const method = (init.method ?? 'GET').toUpperCase();
+	// offline, a write would only hang or fail vaguely: say why at once. reads may still be
+	// answered from the offline copies (src/service-worker)
+	if (method !== 'GET' && isOffline()) throw new ApiError(0, OFFLINE_MESSAGE);
+	let res: Response;
+	try {
+		res = await fetch(path.startsWith('/') ? path : `${API}/${path}`, {
+			...init,
+			headers,
+			body: json !== undefined ? JSON.stringify(json) : body
+		});
+	} catch (e) {
+		// a request that never got an answer (no network); status 0 like fetch's own
+		if (e instanceof TypeError) throw new ApiError(0, unreachable());
+		throw e;
+	}
+	noteResponse(res);
 	if (!res.ok) throw await errorOf(res);
 	if (res.status === 204) return undefined as T;
 	return res.json() as Promise<T>;

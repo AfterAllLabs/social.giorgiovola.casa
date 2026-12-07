@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import * as SecureStore from 'expo-secure-store';
 import {
 	createContext,
@@ -9,8 +10,9 @@ import {
 	useState
 } from 'react';
 import { AppState } from 'react-native';
-import { api, auth, setUnauthorizedHandler } from './api';
+import { api, auth, isUnavailable, setUnauthorizedHandler } from './api';
 import { emit, useBus } from './bus';
+import { accountId, forgetAccountsExcept, recall, remember, type Owner } from './offline';
 import { clearAccountProfiles, loadAccountProfiles } from './profilesStore';
 import { useInboxAll } from './inboxScope';
 import { startStream, stopStream } from './realtime';
@@ -73,6 +75,10 @@ export function useSession() {
 
 const save = (stored: Stored) => SecureStore.setItemAsync(KEY, JSON.stringify(stored));
 
+/** where the account's /me is kept for offline starts: the account's, whichever profile it acts as */
+const meOwner = (): Owner | null =>
+	auth.server && auth.token ? { account: accountId(auth.server, auth.token), profile: '' } : null;
+
 export function SessionProvider({ children }: { children: React.ReactNode }) {
 	const [ready, setReady] = useState(false);
 	const [stored, setStored] = useState<Stored>({
@@ -97,7 +103,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 	const recentRef = useRef(recent);
 	recentRef.current = recent;
 
-	const setMe = useCallback((next: Me | null) => {
+	// the profile in use came from the offline cache (the server was out of reach): fetched again
+	// once it answers
+	const meSaved = useRef(false);
+
+	const setMe = useCallback((next: Me | null, saved = false) => {
+		meSaved.current = saved;
+		auth.profile = next?.user.username ?? null;
+		if (next && !saved) remember('me', next, meOwner());
 		setMeState(next);
 		if (next)
 			setUnreadState((u) => ({
@@ -112,21 +125,33 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 	const apply = useCallback(
 		async (next: Stored, knownMe?: Me) => {
 			const account = next.accounts[next.current] ?? null;
+			if (auth.server !== next.server || auth.token !== (account?.token ?? null))
+				auth.profile = null;
 			auth.server = next.server;
 			auth.token = account?.token ?? null;
 			setStored(next);
 			await save(next);
+			// what was kept for offline use goes with the account (signed out, revoked, replaced)
+			forgetAccountsExcept(next.accounts.map((a) => accountId(next.server, a.token))).catch(
+				() => {}
+			);
 			if (!account) {
 				setMe(null);
 				stopStream();
+				// nobody left: the images seen (of a members-only instance too) go as well
+				if (!next.accounts.length) Image.clearDiskCache().catch(() => {});
 				return;
 			}
 			if (knownMe) setMe(knownMe);
 			else {
 				try {
 					setMe(await api<Me>('me'));
-				} catch {
-					// a 401 already removed the account (below); offline: stay signed in, without a profile
+				} catch (e) {
+					// a 401 already removed the account (below). offline: the profile as it was last seen,
+					// so what was saved can be read; without one, stay signed in without a profile
+					if (!isUnavailable(e)) return;
+					const saved = await recall<Me>('me', meOwner());
+					if (saved && auth.token === account.token) setMe(saved.data, true);
 				}
 			}
 		},
@@ -166,15 +191,39 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 	// the instance's limits, message of the day and GIF settings. with the token: a members-only
 	// instance hides its message of the day from signed-out callers
 	const token = stored.accounts[stored.current]?.token ?? null;
-	useEffect(() => {
+	const loadInstance = useCallback(() => {
 		if (!ready) return;
 		api<Instance>('instance', { server: stored.server, token })
 			.then(setInstance)
 			.catch(() => {});
 	}, [ready, stored.server, token]);
+	useEffect(loadInstance, [loadInstance]);
+	// back online after starting offline: the profile and the instance weren't fetched
+	useBus('stream_open', () => {
+		if (meSaved.current && auth.token)
+			api<Me>('me').then(
+				(fresh) => setMe(fresh),
+				() => {}
+			);
+		if (!instance) loadInstance();
+	});
 
 	// the stream follows the profile in use: reopened when it changes, closed in the background
 	const profileKey = me ? `${stored.accounts[stored.current]?.token}:${me.user.username}` : '';
+
+	// started offline with nothing saved: signed in without a profile, and without a stream to say
+	// the connection is back. coming to the foreground tries again
+	useEffect(() => {
+		if (!ready || !token || me) return;
+		const sub = AppState.addEventListener('change', (state) => {
+			if (state !== 'active') return;
+			api<Me>('me').then(
+				(fresh) => auth.token === token && setMe(fresh),
+				() => {}
+			);
+		});
+		return () => sub.remove();
+	}, [ready, token, me, setMe]);
 	useEffect(() => {
 		if (!profileKey) return;
 		startStream();

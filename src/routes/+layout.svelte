@@ -38,6 +38,7 @@
 	import { syncTimeCookies } from '#lib/time.svelte.js';
 	import { watchKeyboard } from '#lib/keyboard.svelte.js';
 	import { watchAppUpdates } from '#lib/appUpdate.js';
+	import { isOffline, offline, syncOfflineSession } from '#lib/offline.svelte.js';
 
 	let { data, children }: LayoutProps = $props();
 
@@ -130,6 +131,12 @@
 		if (mounted && userId !== null) untrack(() => syncPush().catch(() => {}));
 	});
 
+	// the offline copies belong to the profile in use: none signed out, none of another account
+	$effect(() => {
+		const signedIn = data.user;
+		if (mounted) untrack(() => syncOfflineSession(signedIn));
+	});
+
 	// unread count on the installed app's icon
 	$effect(() => {
 		if (!mounted || !('setAppBadge' in navigator)) return;
@@ -159,6 +166,8 @@
 
 	onMount(() => {
 		mounted = true;
+		// started without a network: the page itself is a saved copy (src/service-worker)
+		if (isOffline()) offline.saved = true;
 		syncTimeCookies(data.time);
 		// the badge is the total over the account's profiles (`inbox` frames) or, when the setting
 		// says so, the profile in use's count (`notifications` frames); the other kind is ignored

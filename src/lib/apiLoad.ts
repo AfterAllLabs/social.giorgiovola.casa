@@ -1,6 +1,7 @@
 import { error, redirect } from '@sveltejs/kit';
 import { ACT_AS_HEADER, API, FEATURES_HEADER } from './api.js';
 import { contextProfile } from './inbox.js';
+import { noteResponse, unreachable } from './offline.svelte.js';
 import type { SwitcherAccount } from './types.js';
 
 /**
@@ -34,9 +35,18 @@ export async function apiGet<T>(
 	path: string,
 	{ login = true, optional = false, as = null }: Options = {}
 ): Promise<T | null> {
-	const res = await fetch(`${API}${path}`, {
-		headers: as ? { ...FEATURES_HEADER, [ACT_AS_HEADER]: as } : FEATURES_HEADER
-	});
+	let res: Response;
+	try {
+		res = await fetch(`${API}${path}`, {
+			headers: as ? { ...FEATURES_HEADER, [ACT_AS_HEADER]: as } : FEATURES_HEADER
+		});
+	} catch (e) {
+		// no answer at all (offline, and the service worker has no copy or isn't running)
+		if (e instanceof TypeError) error(503, unreachable());
+		throw e;
+	}
+	// offline the service worker answers from its copies (marked), or with a 503 saying so
+	noteResponse(res);
 	if (res.ok) return res.json();
 	if (res.status === 401 && login) redirect(303, '/login');
 	if (res.status === 404 && optional) return null;

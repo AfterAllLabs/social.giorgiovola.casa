@@ -17,6 +17,7 @@ import { usePostSync } from '@/lib/posts';
 import { useSession } from '@/lib/session';
 import { colors } from '@/lib/theme';
 import type { Page, Post } from '@/lib/types';
+import { withOffline } from '@/lib/offline';
 import { usePaged } from '@/lib/usePaged';
 import * as SecureStore from 'expo-secure-store';
 
@@ -66,7 +67,9 @@ function Feed() {
 	const { me, profileKey } = useSession();
 	const [feed, setFeedState] = useState<Feed>('all');
 	const [pinned, setPinned] = useState<Post[]>([]);
-	const list = usePaged<Post>(`timeline?feed=${feed}`, (p) => p.id);
+	const list = usePaged<Post>(`timeline?feed=${feed}`, (p) => p.id, undefined, undefined, {
+		offline: true
+	});
 	usePostSync(setPinned);
 	// who the profile follows, to tell which new posts belong in the following feed
 	const following = useRef(new Set<string>());
@@ -83,8 +86,8 @@ function Feed() {
 	};
 
 	const loadPinned = useCallback(() => {
-		api<Page<Post>>('timeline/pinned')
-			.then((page) => setPinned(page.items))
+		withOffline('timeline/pinned', () => api<Page<Post>>('timeline/pinned'))
+			.then(({ data }) => setPinned(data.items))
 			.catch(() => {});
 	}, []);
 	useEffect(loadPinned, [loadPinned, profileKey]);

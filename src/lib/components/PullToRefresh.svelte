@@ -4,6 +4,7 @@
 	import { refreshAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import { voiceCapture } from '#lib/voiceRecorder.svelte.js';
+	import { isOffline } from '#lib/offline.svelte.js';
 
 	// the installed app has no browser around it to pull down and reload: the lists that change
 	// by themselves (feeds, notifications, the conversation list) reload when pulled from the top.
@@ -69,7 +70,9 @@
 			if (!pulling) return;
 			pulling = false;
 			dragging = false;
-			const go = pull >= THRESHOLD * 0.9;
+			// offline there's nothing newer to get, and the root layout's server load couldn't
+			// answer: the saved copy stays (the status pill says it's offline)
+			const go = pull >= THRESHOLD * 0.9 && !isOffline();
 			if (!go) {
 				pull = 0;
 				return;

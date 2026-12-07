@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import type { SwitcherAccount } from '#lib/types.js';
 	import { api } from '#lib/api.js';
+	import { forgetOffline } from '#lib/offline.svelte.js';
 
 	const accounts = () => (page.data.accounts ?? []) as SwitcherAccount[];
 	const current = () => accounts().find((a) => a.active || a.identities.some((i) => i.active));
@@ -16,6 +17,9 @@
 		} catch {
 			// signed out already
 		}
+		// what was saved for reading offline goes too. the next account's first page would also
+		// clear it (+layout.svelte), but only once it has loaded
+		await forgetOffline();
 		// a full reload: the next signed in account (if any) takes over the page and its stream
 		location.href = '/';
 	}

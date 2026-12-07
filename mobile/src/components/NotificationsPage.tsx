@@ -15,7 +15,7 @@ import { FlatList, Pressable, RefreshControl, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import { usePageShown } from '@/components/HomePager';
 import { refreshColors } from '@/components/PostList';
-import { Avatar, Button, ListState, Txt } from '@/components/ui';
+import { Avatar, Button, ListState, OfflineBanner, Txt } from '@/components/ui';
 import { useAccountProfiles } from '@/lib/accountProfiles';
 import { withAs } from '@/lib/actAs';
 import { api } from '@/lib/api';
@@ -157,7 +157,13 @@ export function NotificationsPage() {
 	// only groups with something unread (the old ones the list would bury); the reads keep the scope
 	const [unreadOnly, setUnreadOnly] = useState(false);
 	const groupedQuery = unreadOnly ? `${scopeQuery}${scope ? '&' : '?'}unread=1` : scopeQuery;
-	const list = usePaged<NotificationGroup>(`notifications/grouped${groupedQuery}`, (g) => g.key);
+	const list = usePaged<NotificationGroup>(
+		`notifications/grouped${groupedQuery}`,
+		(g) => g.key,
+		undefined,
+		undefined,
+		{ offline: true }
+	);
 	const { items, setItems, reload } = list;
 	// each profile's unread count, fetched fresh whenever the badge's total changes (a frame, a read,
 	// the tab opened): realtime frames alone can miss a read made elsewhere
@@ -243,134 +249,141 @@ export function NotificationsPage() {
 	}
 
 	return (
-		<FlatList
-			data={items}
-			keyExtractor={(group) => group.key}
-			ListHeaderComponent={
-				<View>
-					{several ? (
-						<ScrollView
-							horizontal
-							showsHorizontalScrollIndicator={false}
-							accessibilityLabel="Notifications of"
-							style={{ borderBottomWidth: 1, borderBottomColor: colors.line, marginBottom: 10 }}
-						>
-							<FilterChip
-								label="All"
-								unread={allUnread}
-								active={scope === 'all'}
-								onPress={() => setFilter('all')}
-							/>
-							{profiles.map((p) => (
+		<View style={{ flex: 1 }}>
+			<OfflineBanner shown={list.offline} text="Offline — showing saved notifications" />
+			<FlatList
+				data={items}
+				keyExtractor={(group) => group.key}
+				ListHeaderComponent={
+					<View>
+						{several ? (
+							<ScrollView
+								horizontal
+								showsHorizontalScrollIndicator={false}
+								accessibilityLabel="Notifications of"
+								style={{ borderBottomWidth: 1, borderBottomColor: colors.line, marginBottom: 10 }}
+							>
 								<FilterChip
-									key={p.username}
-									label={`@${p.username}`}
-									avatar={p}
-									unread={countOf(p)}
-									active={scope === p.username}
-									onPress={() => setFilter(p.username)}
+									label="All"
+									unread={allUnread}
+									active={scope === 'all'}
+									onPress={() => setFilter('all')}
 								/>
-							))}
-						</ScrollView>
-					) : null}
-					<View
-						style={{
-							paddingHorizontal: 20,
-							paddingBottom: 10,
-							flexDirection: 'row',
-							gap: 10,
-							alignItems: 'flex-start'
-						}}
-					>
-						<Button
-							size="sm"
-							label="Unread"
-							variant={unreadOnly ? 'primary' : 'default'}
-							onPress={() => setUnreadOnly((on) => !on)}
-						/>
-						{items.some((g) => !g.read_at) ? (
-							<Button size="sm" label="Mark all as read" onPress={readAll} />
-						) : null}
-					</View>
-				</View>
-			}
-			ListEmptyComponent={
-				<ListState
-					loading={list.loading}
-					error={list.error}
-					empty={unreadOnly ? 'No unread notifications' : 'No notifications yet.'}
-				/>
-			}
-			onEndReached={list.loadMore}
-			onEndReachedThreshold={0.6}
-			refreshControl={
-				<RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} {...refreshColors} />
-			}
-			renderItem={({ item }) => {
-				// recipients other than the profile in use get their avatars and a "to" line
-				const foreign = item.recipients?.some((r) => r.username !== me?.user.username);
-				return (
-					<Pressable
-						onPress={() => open(item)}
-						style={({ pressed }) => ({
-							flexDirection: 'row',
-							gap: 10,
-							paddingVertical: 12,
-							paddingHorizontal: 20,
-							borderLeftWidth: 3,
-							borderLeftColor: item.read_at ? 'transparent' : colors.accent,
-							backgroundColor: pressed ? colors.hover : 'transparent'
-						})}
-					>
-						<View style={{ paddingTop: 4 }}>
-							<TypeIcon type={item.type} />
-						</View>
-						<View style={{ flex: 1, gap: 5 }}>
-							<View style={{ flexDirection: 'row', alignItems: 'center' }}>
-								{item.senders.map((sender, index) => (
-									<View key={sender.username} style={{ marginLeft: index ? -8 : 0 }}>
-										<Avatar user={sender} size={28} />
-									</View>
+								{profiles.map((p) => (
+									<FilterChip
+										key={p.username}
+										label={`@${p.username}`}
+										avatar={p}
+										unread={countOf(p)}
+										active={scope === p.username}
+										onPress={() => setFilter(p.username)}
+									/>
 								))}
-								<View style={{ flex: 1 }} />
-								<Txt size={13} muted>
-									{timeAgo(item.created_at)}
-								</Txt>
+							</ScrollView>
+						) : null}
+						<View
+							style={{
+								paddingHorizontal: 20,
+								paddingBottom: 10,
+								flexDirection: 'row',
+								gap: 10,
+								alignItems: 'flex-start'
+							}}
+						>
+							<Button
+								size="sm"
+								label="Unread"
+								variant={unreadOnly ? 'primary' : 'default'}
+								onPress={() => setUnreadOnly((on) => !on)}
+							/>
+							{items.some((g) => !g.read_at) ? (
+								<Button size="sm" label="Mark all as read" onPress={readAll} />
+							) : null}
+						</View>
+					</View>
+				}
+				ListEmptyComponent={
+					<ListState
+						loading={list.loading}
+						error={list.error}
+						empty={unreadOnly ? 'No unread notifications' : 'No notifications yet.'}
+					/>
+				}
+				onEndReached={list.loadMore}
+				onEndReachedThreshold={0.6}
+				refreshControl={
+					<RefreshControl
+						refreshing={list.refreshing}
+						onRefresh={list.refresh}
+						{...refreshColors}
+					/>
+				}
+				renderItem={({ item }) => {
+					// recipients other than the profile in use get their avatars and a "to" line
+					const foreign = item.recipients?.some((r) => r.username !== me?.user.username);
+					return (
+						<Pressable
+							onPress={() => open(item)}
+							style={({ pressed }) => ({
+								flexDirection: 'row',
+								gap: 10,
+								paddingVertical: 12,
+								paddingHorizontal: 20,
+								borderLeftWidth: 3,
+								borderLeftColor: item.read_at ? 'transparent' : colors.accent,
+								backgroundColor: pressed ? colors.hover : 'transparent'
+							})}
+						>
+							<View style={{ paddingTop: 4 }}>
+								<TypeIcon type={item.type} />
 							</View>
-							<Txt size={15}>
-								<Txt bold size={15}>
-									{people(item)}
-								</Txt>{' '}
-								{verbOf(item)}
-							</Txt>
-							{item.type === 'invites' ? (
-								<Txt size={14} muted>
-									Invite someone to join
-								</Txt>
-							) : null}
-							{item.post?.content ? (
-								<Txt size={14} muted numberOfLines={2}>
-									{item.post.content}
-								</Txt>
-							) : null}
-							{item.recipients && foreign ? (
-								<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-									<View style={{ flexDirection: 'row' }}>
-										{item.recipients.slice(0, 3).map((r, index) => (
-											<View key={r.username} style={{ marginLeft: index ? -6 : 0 }}>
-												<Avatar user={r} size={18} />
-											</View>
-										))}
-									</View>
-									<Txt size={13} muted numberOfLines={1} style={{ flex: 1 }}>
-										to {item.recipients.map((r) => `@${r.username}`).join(', ')}
+							<View style={{ flex: 1, gap: 5 }}>
+								<View style={{ flexDirection: 'row', alignItems: 'center' }}>
+									{item.senders.map((sender, index) => (
+										<View key={sender.username} style={{ marginLeft: index ? -8 : 0 }}>
+											<Avatar user={sender} size={28} />
+										</View>
+									))}
+									<View style={{ flex: 1 }} />
+									<Txt size={13} muted>
+										{timeAgo(item.created_at)}
 									</Txt>
 								</View>
-							) : null}
-						</View>
-					</Pressable>
-				);
-			}}
-		/>
+								<Txt size={15}>
+									<Txt bold size={15}>
+										{people(item)}
+									</Txt>{' '}
+									{verbOf(item)}
+								</Txt>
+								{item.type === 'invites' ? (
+									<Txt size={14} muted>
+										Invite someone to join
+									</Txt>
+								) : null}
+								{item.post?.content ? (
+									<Txt size={14} muted numberOfLines={2}>
+										{item.post.content}
+									</Txt>
+								) : null}
+								{item.recipients && foreign ? (
+									<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+										<View style={{ flexDirection: 'row' }}>
+											{item.recipients.slice(0, 3).map((r, index) => (
+												<View key={r.username} style={{ marginLeft: index ? -6 : 0 }}>
+													<Avatar user={r} size={18} />
+												</View>
+											))}
+										</View>
+										<Txt size={13} muted numberOfLines={1} style={{ flex: 1 }}>
+											to {item.recipients.map((r) => `@${r.username}`).join(', ')}
+										</Txt>
+									</View>
+								) : null}
+							</View>
+						</Pressable>
+					);
+				}}
+			/>
+		</View>
 	);
 }
