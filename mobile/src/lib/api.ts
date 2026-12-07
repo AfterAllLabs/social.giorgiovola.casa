@@ -1,3 +1,4 @@
+import { File, UploadType } from 'expo-file-system';
 import type { Page } from './types';
 
 // which instance and token requests use. set by the session (src/lib/session.tsx)
@@ -117,8 +118,11 @@ export const errorMessage = (e: unknown) =>
 	e instanceof Error ? e.message : 'Something went wrong.';
 
 /**
- * Uploads a picked image (POST /uploads, raw bytes) and answers its upload id. Through
- * XMLHttpRequest rather than fetch, which can't report how much of the body went out.
+ * Uploads a picked image (POST /uploads, raw bytes) and answers its upload id. A file on the
+ * device goes out from disk through expo-file-system, like voice notes: reading it into a Blob
+ * first (fetch(uri).blob()) gives Expo Go a Blob that XMLHttpRequest can't send, and the server
+ * gets no image. Anything else (a content:// URI) goes through XMLHttpRequest, which can report
+ * how much of the body went out where fetch can't.
  */
 export async function uploadImage(
 	image: { uri: string; mimeType?: string | null },
@@ -131,38 +135,65 @@ export async function uploadImage(
 		as?: string | null;
 	} = {}
 ) {
+	const server = options.server ?? auth.server;
+	const token = options.token === undefined ? auth.token : options.token;
+	const headers: Record<string, string> = { Accept: 'application/json' };
+	if (token) headers.Authorization = `Bearer ${token}`;
+	if (options.as) headers['X-Act-As'] = options.as;
+	const answer = (status: number, text: string) => {
+		let body: Record<string, unknown> = {};
+		try {
+			body = JSON.parse(text) ?? {};
+		} catch {
+			// a proxy's error page
+		}
+		if (status >= 200 && status < 300 && typeof body.id === 'string') return body.id;
+		if (status === 401 && token && token === auth.token) onUnauthorized?.(token);
+		const message = typeof body.error === 'string' ? body.error : `Request failed (${status}).`;
+		throw new ApiError(status, message, body);
+	};
+
+	if (image.uri.startsWith('file://')) {
+		const file = new File(image.uri);
+		if (!file.exists) throw new ApiError(0, 'The image is no longer on this device.');
+		const size = file.size || 0;
+		const type = image.mimeType || file.type || 'image/jpeg';
+		let res;
+		try {
+			res = await file.upload(`${server}/api/v1/uploads`, {
+				httpMethod: 'POST',
+				uploadType: UploadType.BINARY_CONTENT,
+				mimeType: type,
+				headers: { ...headers, 'Content-Type': type },
+				onProgress: (p) => size && options.onProgress?.(Math.min(1, p.bytesSent / size))
+			});
+		} catch {
+			throw new ApiError(0, 'Could not reach the server.');
+		}
+		return answer(res.status, res.body);
+	}
+
 	let data: Blob;
 	try {
 		data = await (await fetch(image.uri)).blob();
 	} catch {
 		throw new ApiError(0, 'The image is no longer on this device.');
 	}
-	const server = options.server ?? auth.server;
-	const token = options.token === undefined ? auth.token : options.token;
 	return new Promise<string>((resolve, reject) => {
 		const xhr = new XMLHttpRequest();
 		xhr.open('POST', `${server}/api/v1/uploads`);
-		xhr.setRequestHeader('Accept', 'application/json');
+		for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
 		xhr.setRequestHeader('Content-Type', image.mimeType || data.type || 'image/jpeg');
-		if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-		if (options.as) xhr.setRequestHeader('X-Act-As', options.as);
 		xhr.timeout = 120_000;
 		xhr.upload.onprogress = (e) => {
 			if (e.lengthComputable && e.total > 0) options.onProgress?.(e.loaded / e.total);
 		};
 		xhr.onload = () => {
-			let body: Record<string, unknown> = {};
 			try {
-				body = JSON.parse(xhr.responseText) ?? {};
-			} catch {
-				// a proxy's error page
+				resolve(answer(xhr.status, xhr.responseText));
+			} catch (e) {
+				reject(e);
 			}
-			if (xhr.status >= 200 && xhr.status < 300 && typeof body.id === 'string')
-				return resolve(body.id);
-			if (xhr.status === 401 && token && token === auth.token) onUnauthorized?.(token);
-			const message =
-				typeof body.error === 'string' ? body.error : `Request failed (${xhr.status}).`;
-			reject(new ApiError(xhr.status, message, body));
 		};
 		xhr.onerror = xhr.ontimeout = () => reject(new ApiError(0, 'Could not reach the server.'));
 		xhr.send(data);

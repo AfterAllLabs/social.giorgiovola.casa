@@ -12,6 +12,7 @@ import { ActivityIndicator, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppUpdate } from '@/components/AppUpdate';
+import { CameraHost } from '@/components/CameraCapture';
 import { Overlays } from '@/components/overlays';
 import { PostingStatus } from '@/components/PostingStatus';
 import { Button, Txt } from '@/components/ui';
@@ -140,6 +141,7 @@ export default function RootLayout() {
 						<NowPlayingOverlay />
 						<PostingStatus />
 						<Overlays />
+						<CameraHost />
 						<PushNotifications />
 						<TrayCleaner />
 						<AppUpdate />

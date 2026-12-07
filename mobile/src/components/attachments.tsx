@@ -4,10 +4,11 @@ import * as Clipboard from 'expo-clipboard';
 import { Directory, File, Paths } from 'expo-file-system';
 import { ClipboardPaste, Pencil } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { Alert, AppState, Linking, Pressable, ScrollView, View } from 'react-native';
+import { Alert, AppState, Linking, Platform, Pressable, ScrollView, View } from 'react-native';
 import { colors } from '@/lib/theme';
 import type { Gif } from '@/lib/types';
 import { AttachmentFrame } from './AttachmentFrame';
+import { openCamera } from './CameraCapture';
 import { canEdit, PhotoEditor } from './PhotoEditor';
 import { Txt } from './ui';
 
@@ -30,7 +31,8 @@ export async function pickImages(limit: number): Promise<Picked[]> {
 
 /**
  * A photo taken with the camera, or null when cancelled. Without camera access it explains
- * where to turn it on and returns null.
+ * where to turn it on and returns null. Android uses the app's own camera (`CameraCapture`),
+ * falling back to the phone's camera app when it can't open; iOS hands off to the system one.
  */
 export async function takePhoto(): Promise<Picked | null> {
 	const permission = await ImagePicker.requestCameraPermissionsAsync();
@@ -46,6 +48,10 @@ export async function takePhoto(): Promise<Picked | null> {
 				  ]
 		);
 		return null;
+	}
+	if (Platform.OS === 'android') {
+		const shot = await openCamera();
+		if (shot !== 'unavailable') return shot;
 	}
 	const result = await ImagePicker.launchCameraAsync({
 		mediaTypes: ['images'],
