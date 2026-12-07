@@ -16,11 +16,11 @@
 			"category": "social",
 			"versions": [
 				{
-					"version": "1.0.16",
+					"version": "1.0.17",
 					"buildVersion": "1",
-					"date": "2026-12-04T17:05:19Z",
-					"downloadURL": "https://github.com/ToastEnergy/social.giorgiovola.casa/releases/download/mobile-v1.0.16/SocialGiorgiovolaCasa.ipa",
-					"size": 15054252,
+					"date": "2026-12-07T01:46:48Z",
+					"downloadURL": "https://github.com/ToastEnergy/social.giorgiovola.casa/releases/download/mobile-v1.0.17/SocialGiorgiovolaCasa.ipa",
+					"size": 15318616,
 					"minOSVersion": "16.4"
 				}
 			],
