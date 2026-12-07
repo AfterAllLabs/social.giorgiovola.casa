@@ -66,6 +66,14 @@
 				}
 			],
 			[
+				"expo-camera",
+				{
+					"cameraPermission": "Take photos for your posts and messages.",
+					"recordAudioAndroid": false,
+					"barcodeScannerEnabled": false
+				}
+			],
+			[
 				"expo-media-library",
 				{
 					"photosPermission": "Choose images for your posts, messages and profile picture.",
