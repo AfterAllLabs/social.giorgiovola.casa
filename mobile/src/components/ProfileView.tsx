@@ -35,6 +35,7 @@ import { api, auth, avatarImage, errorMessage } from '@/lib/api';
 import { useBus } from '@/lib/bus';
 import { count, shortDate, websiteLabel } from '@/lib/format';
 import { actionHref, moderate, untilLabel } from '@/lib/moderation';
+import { withOffline } from '@/lib/offline';
 import { MIN_POST_QUERY, postSearchPath, useSettled } from '@/lib/postSearch';
 import { usePostSync } from '@/lib/posts';
 import { useKnownProfiles } from '@/lib/profilesStore';
@@ -62,6 +63,8 @@ export function ProfileView({
 	const [profile, setProfile] = useState<Profile | null>(null);
 	const [pinned, setPinned] = useState<Post[]>([]);
 	const [error, setError] = useState<string | null>(null);
+	// the header is what was saved for offline reading: the server can't be reached
+	const [saved, setSaved] = useState(false);
 	const [tab, setTab] = useState<Tab>('posts');
 	const [busy, setBusy] = useState(false);
 	// search within the profile's posts and replies, in place of the tabs from 3 characters
@@ -78,12 +81,16 @@ export function ProfileView({
 
 	const load = useCallback(async () => {
 		try {
-			const [user, pin] = await Promise.all([
-				api<Profile>(`users/${username}`, { as }),
-				api<{ post: Post | null }>(`users/${username}/pinned`, { as })
-			]);
-			setProfile(user);
-			setPinned(pin.post ? [pin.post] : []);
+			const { data, saved } = await withOffline(`profile ${as ?? ''} ${username}`, async () => {
+				const [user, pin] = await Promise.all([
+					api<Profile>(`users/${username}`, { as }),
+					api<{ post: Post | null }>(`users/${username}/pinned`, { as })
+				]);
+				return { user, pin };
+			});
+			setProfile(data.user);
+			setPinned(data.pin.post ? [data.pin.post] : []);
+			setSaved(saved !== null);
 			setError(null);
 		} catch (e) {
 			setError(errorMessage(e));
@@ -95,6 +102,7 @@ export function ProfileView({
 	useBus('pins_changed', load);
 	useBus('moderation_changed', load);
 	useBus('profile_changed', load);
+	useBus('stream_open', load);
 
 	/** follows or unfollows as `who` (null: the screen's profile); the buttons show the screen's */
 	async function setFollow(who: string | null, follow: boolean) {
@@ -415,6 +423,8 @@ export function ProfileView({
 							: 'Nothing here yet.'
 					}
 					search={searchOpen}
+					offline={!searchPath}
+					saved={saved}
 				/>
 			</View>
 		</ActingAsProvider>

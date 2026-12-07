@@ -7,6 +7,7 @@
 	import { leaveOverlays, motion, trackSections } from '#lib/history.svelte.js';
 	import { flushSeen } from '#lib/seen.js';
 	import { clearPageCache, endTraversal, startTraversal } from '#lib/pageCache.js';
+	import { isOffline } from '#lib/offline.svelte.js';
 
 	// the app's history behaviour (#lib/history.svelte.ts), mounted once in the root layout
 
@@ -30,7 +31,8 @@
 		// a new build is out (#lib/appUpdate.ts): a clicked link loads the page in full instead of
 		// rendering it with this old code (SvelteKit's `version` docs). with overlays open,
 		// leaveOverlays has taken over and goes on with a goto, reloaded below
-		if (updated.current && nav.type === 'link' && !nav.willUnload && nav.to) {
+		// not offline: the full load could only show a saved copy, or the offline page
+		if (updated.current && nav.type === 'link' && !nav.willUnload && nav.to && !isOffline()) {
 			if (page.state.overlays?.length) return;
 			nav.cancel();
 			location.href = nav.to.url.href;
@@ -38,10 +40,11 @@
 		}
 		if (nav.type !== 'popstate') return;
 		startTraversal();
-		// a page shown from the cache refreshes behind the scenes once it's up
+		// a page shown from the cache refreshes behind the scenes once it's up. offline that would
+		// rerun the root layout's server load, which can't answer: keep what's shown
 		nav.complete.then(
 			() => {
-				if (endTraversal()) refreshAll();
+				if (endTraversal() && !isOffline()) refreshAll();
 			},
 			() => endTraversal()
 		);
@@ -51,7 +54,7 @@
 		if (nav.shallow) return;
 		// back/forward and goto (redirects that replace the entry) can't be redone as a full load
 		// beforehand without adding a history entry: the page reloads where it landed
-		if (updated.current && (nav.type === 'popstate' || nav.type === 'goto')) {
+		if (updated.current && (nav.type === 'popstate' || nav.type === 'goto') && !isOffline()) {
 			location.reload();
 			return;
 		}

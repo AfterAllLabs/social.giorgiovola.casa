@@ -1,5 +1,5 @@
 import { fetch as streamFetch } from 'expo/fetch';
-import { CLIENT_FEATURES, auth } from './api';
+import { CLIENT_FEATURES, auth, isUnreachable, setReachable } from './api';
 import { emit } from './bus';
 
 // GET /stream (server-sent events), read with expo/fetch because the token goes in a header.
@@ -40,6 +40,8 @@ async function run(gen: number) {
 			watchdog = setTimeout(() => ctrl.abort(), SILENCE_MS);
 		};
 		let wait = 3000;
+		// the server answered at all: a failure before that is the connection (or the server) gone
+		let reached = false;
 		try {
 			alive();
 			const res = await streamFetch(`${auth.server}/api/v1/stream?features=${CLIENT_FEATURES}`, {
@@ -50,13 +52,17 @@ async function run(gen: number) {
 				},
 				signal: ctrl.signal
 			});
+			reached = true;
 			// revoked: the next API request signs the account out
 			if (res.status === 401) return;
 			if (res.status === 429) wait = 60_000;
 			if (!res.ok || !res.body) throw new Error(`stream ${res.status}`);
 			backoff = 1000;
-			// events sent while disconnected aren't replayed: screens reload what they show
-			if (opened) emit('stream_open');
+			// events sent while disconnected aren't replayed: screens reload what they show. so do
+			// screens showing what they saved offline, when the connection comes back
+			const back = isUnreachable();
+			setReachable(true);
+			if (opened || back) emit('stream_open');
 			opened = true;
 			const reader = res.body.getReader();
 			const decoder = new TextDecoder();
@@ -74,6 +80,8 @@ async function run(gen: number) {
 			}
 		} catch {
 			if (gen !== generation) return;
+			// requests give up sooner meanwhile; the next open tells the screens to reload
+			if (!reached) setReachable(false);
 			if (wait === 3000) {
 				wait = backoff;
 				backoff = Math.min(backoff * 2, 30_000);

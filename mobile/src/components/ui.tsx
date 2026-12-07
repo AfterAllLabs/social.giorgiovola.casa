@@ -1,5 +1,6 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
+import { CloudOff } from 'lucide-react-native';
 import {
 	ActivityIndicator,
 	Pressable,
@@ -173,6 +174,39 @@ export function Notice({ children }: { children: React.ReactNode }) {
 	return (
 		<View style={{ backgroundColor: 'rgba(0,0,0,0.7)', borderRadius: 10, padding: 10 }}>
 			<Txt size={14}>{children}</Txt>
+		</View>
+	);
+}
+
+/**
+ * The line over a screen showing what it saved for offline reading, because the server can't be
+ * reached. Nothing when `shown` is false.
+ */
+export function OfflineBanner({
+	shown,
+	text = 'Offline — showing saved posts'
+}: {
+	shown: boolean;
+	text?: string;
+}) {
+	if (!shown) return null;
+	return (
+		<View
+			accessibilityRole="alert"
+			style={{
+				flexDirection: 'row',
+				alignItems: 'center',
+				gap: 8,
+				paddingHorizontal: 20,
+				paddingVertical: 6,
+				borderBottomWidth: 1,
+				borderBottomColor: colors.line
+			}}
+		>
+			<CloudOff size={14} color={colors.muted} />
+			<Txt size={13} muted style={{ flex: 1 }} numberOfLines={1}>
+				{text}
+			</Txt>
 		</View>
 	);
 }

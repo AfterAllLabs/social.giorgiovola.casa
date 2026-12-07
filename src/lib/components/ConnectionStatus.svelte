@@ -2,6 +2,7 @@
 	import { untrack } from 'svelte';
 	import { fade } from 'svelte/transition';
 	import { connection } from '#lib/connection.svelte.js';
+	import { offline } from '#lib/offline.svelte.js';
 
 	type Shown = 'reconnecting' | 'offline' | 'refreshing' | 'done';
 
@@ -31,12 +32,18 @@
 		return () => clearTimeout(timer);
 	});
 
-	const text: Record<Shown, string> = {
-		reconnecting: 'Connection lost. Reconnecting…',
-		offline: "You're offline. New posts and messages will show up when you're back.",
-		refreshing: 'Back online. Updating…',
-		done: 'Up to date'
-	};
+	// what's on screen came from the posts saved for reading offline (src/service-worker)
+	const text = (shown: Shown, saved: boolean) =>
+		({
+			reconnecting: saved
+				? "Can't reach the server. Showing saved posts."
+				: 'Connection lost. Reconnecting…',
+			offline: saved
+				? "You're offline. Showing saved posts."
+				: "You're offline. New posts and messages will show up when you're back.",
+			refreshing: 'Back online. Updating…',
+			done: 'Up to date'
+		}[shown]);
 </script>
 
 <!-- the live region stays mounted so screen readers announce each change -->
@@ -58,7 +65,7 @@
 				} ${shown === 'reconnecting' || shown === 'refreshing' ? 'animate-pulse' : ''}`}
 				aria-hidden="true"><circle cx="4" cy="4" r="4" /></svg
 			>
-			{text[shown]}
+			{text(shown, offline.saved)}
 		</div>
 	{/if}
 </div>

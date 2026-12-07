@@ -7,14 +7,16 @@ import { ActingAsProvider, useAsParam } from '@/lib/actAs';
 import { Txt } from '@/components/ui';
 import { api } from '@/lib/api';
 import { count } from '@/lib/format';
+import { withOffline } from '@/lib/offline';
 
 export default function Hashtag() {
 	const { tag } = useLocalSearchParams<{ tag: string }>();
 	const as = useAsParam();
 	const [info, setInfo] = useState<{ tag: string; posts: number } | null>(null);
 	useEffect(() => {
-		api<{ tag: string; posts: number }>(`hashtags/${encodeURIComponent(tag)}`)
-			.then(setInfo)
+		const path = `hashtags/${encodeURIComponent(tag)}`;
+		withOffline(path, () => api<{ tag: string; posts: number }>(path))
+			.then(({ data }) => setInfo(data))
 			.catch(() => {});
 	}, [tag]);
 	return (
@@ -31,6 +33,7 @@ export default function Hashtag() {
 					) : null
 				}
 				empty="No posts with this hashtag."
+				offline
 			/>
 		</ActingAsProvider>
 	);

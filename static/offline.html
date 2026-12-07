@@ -36,6 +36,9 @@
 				margin: 0;
 				color: #999;
 			}
+			a {
+				color: #799a74;
+			}
 			button {
 				margin-top: 8px;
 				padding: 10px 20px;
@@ -54,8 +57,21 @@
 		<h1>You're offline</h1>
 		<p>Check your connection and try again.</p>
 		<button onclick="location.reload()">Retry</button>
+		<a id="saved" href="/" hidden>Open saved posts</a>
 		<script>
 			window.addEventListener('online', () => location.reload());
+			// this page wasn't saved, but the home page may be (src/service-worker): offer it
+			(async () => {
+				if (!('caches' in window) || location.pathname === '/') return;
+				for (const name of await caches.keys()) {
+					if (!name.startsWith('offline-v1-pages-')) continue;
+					const keys = await (await caches.open(name)).keys();
+					if (keys.some((k) => /^\/__offline\/[^/]+\/$/.test(new URL(k.url).pathname))) {
+						document.getElementById('saved').hidden = false;
+						return;
+					}
+				}
+			})().catch(() => {});
 		</script>
 	</body>
 </html>

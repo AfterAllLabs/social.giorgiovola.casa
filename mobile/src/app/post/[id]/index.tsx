@@ -7,10 +7,11 @@ import { pickProfile } from '@/components/overlays';
 import { PostCard } from '@/components/PostCard';
 import { refreshColors } from '@/components/PostList';
 import { ViewingAsBar } from '@/components/ViewingAsBar';
-import { Avatar, ListState, Txt } from '@/components/ui';
+import { Avatar, ListState, OfflineBanner, Txt } from '@/components/ui';
 import { ActingAsProvider, useAsParam, withAs } from '@/lib/actAs';
-import { api, errorMessage, getPage } from '@/lib/api';
+import { api, errorMessage, getPage, isUnavailable } from '@/lib/api';
 import { useBus } from '@/lib/bus';
+import { withOffline } from '@/lib/offline';
 import { usePostSync } from '@/lib/posts';
 import { useKnownProfiles } from '@/lib/profilesStore';
 import { seeEngagement, seePost } from '@/lib/seen';
@@ -36,22 +37,31 @@ export default function PostScreen() {
 	const [replies, setReplies] = useState<Post[]>([]);
 	const [error, setError] = useState<string | null>(null);
 	const [refreshing, setRefreshing] = useState(false);
+	// what shows was saved for offline reading: the server can't be reached
+	const [saved, setSaved] = useState(false);
 	const seen = useSeenPosts();
 	const next = useRef<string | null>(null);
 	const loadingMore = useRef(false);
 
 	const load = useCallback(async () => {
 		try {
-			const [main, above, below] = await Promise.all([
-				api<Post>(`posts/${id}`, { as }),
-				api<Page<Post>>(`posts/${id}/ancestors`, { as }),
-				getPage<Post>(`posts/${id}/replies`, null, undefined, as)
-			]);
+			const { data, saved } = await withOffline(`thread ${as ?? ''} ${id}`, async () => {
+				const [main, above, below] = await Promise.all([
+					api<Post>(`posts/${id}`, { as }),
+					api<Page<Post>>(`posts/${id}/ancestors`, { as }),
+					getPage<Post>(`posts/${id}/replies`, null, undefined, as)
+				]);
+				return { main, above, below };
+			});
+			const { main, above, below } = data;
 			setPostState(main);
 			setAncestors(above.items);
 			setReplies(below.items);
-			next.current = below.next_cursor;
+			// saved: only the first page of replies is there
+			next.current = saved === null ? below.next_cursor : null;
+			setSaved(saved !== null);
 			setError(null);
+			if (saved !== null) return;
 			// opening a post reads what is about it: the post and the thread above are on screen (the
 			// replies are reported as they scroll into view) and so are its likes and counts
 			for (const shown of [main, ...above.items])
@@ -79,8 +89,10 @@ export default function PostScreen() {
 				const seen = new Set(now.map((p) => p.id));
 				return [...now, ...page.items.filter((p) => !seen.has(p.id))];
 			});
-		} catch {
-			// scrolling again retries
+		} catch (e) {
+			// offline: stop at what shows rather than trying at every scroll; a reload starts over
+			if (isUnavailable(e)) next.current = null;
+			// otherwise scrolling again retries
 		} finally {
 			loadingMore.current = false;
 		}
@@ -114,6 +126,7 @@ export default function PostScreen() {
 			<View style={{ flex: 1 }}>
 				<Stack.Screen options={{ title: 'Post' }} />
 				<ViewingAsBar as={as} />
+				<OfflineBanner shown={saved} />
 				<FlatList
 					data={post ? replies : []}
 					keyExtractor={(reply) => String(reply.id)}

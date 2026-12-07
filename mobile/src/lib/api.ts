@@ -1,7 +1,25 @@
 import type { Page } from './types';
 
-// which instance and token requests use. set by the session (src/lib/session.tsx)
-export const auth: { server: string; token: string | null } = { server: '', token: null };
+// which instance and token requests use, and the profile the token acts as (what the offline
+// cache files answers under). set by the session (src/lib/session.tsx)
+export const auth: { server: string; token: string | null; profile: string | null } = {
+	server: '',
+	token: null,
+	profile: null
+};
+
+/** what a write that can't reach the server says: it isn't kept to send later */
+export const OFFLINE_MESSAGE = "You're offline: connect to the internet and try again.";
+
+// whether the last request found the server unreachable. while it is, requests give up sooner,
+// so a screen falls back to what it saved (and a write fails) without a long wait
+let unreachable = false;
+export const isUnreachable = () => unreachable;
+export const setReachable = (reachable: boolean) => (unreachable = !reachable);
+
+/** whether `e` is the server being out of reach (no connection, or a proxy with nothing behind) */
+export const isUnavailable = (e: unknown) =>
+	e instanceof ApiError && (e.status === 0 || (e.status >= 502 && e.status <= 504));
 
 /** called when a request made with the current token answers 401: the token is gone */
 let onUnauthorized: ((token: string) => void) | null = null;
@@ -57,7 +75,10 @@ export async function api<T = unknown>(path: string, options: Options = {}): Pro
 	let res: Response;
 	// a server that never answers shouldn't leave a spinner forever (uploads get longer)
 	const controller = new AbortController();
-	const timeout = setTimeout(() => controller.abort(), options.raw ? 120_000 : 30_000);
+	const timeout = setTimeout(
+		() => controller.abort(),
+		options.raw ? 120_000 : unreachable ? 10_000 : 30_000
+	);
 	options.signal?.addEventListener('abort', () => controller.abort());
 	try {
 		res = await fetch(`${server}/api/v1/${path}`, {
@@ -73,10 +94,12 @@ export async function api<T = unknown>(path: string, options: Options = {}): Pro
 	} catch (e) {
 		// aborted by the caller: its own business. by the timeout: the server is unreachable
 		if ((e as Error).name === 'AbortError' && options.signal?.aborted) throw e;
-		throw new ApiError(0, 'Could not reach the server.');
+		unreachable = true;
+		throw new ApiError(0, method === 'GET' ? 'Could not reach the server.' : OFFLINE_MESSAGE);
 	} finally {
 		clearTimeout(timeout);
 	}
+	unreachable = res.status >= 502 && res.status <= 504;
 	if (res.status === 204) return undefined as T;
 	const text = await res.text();
 	let data: unknown = null;
@@ -88,7 +111,12 @@ export async function api<T = unknown>(path: string, options: Options = {}): Pro
 	if (!res.ok) {
 		if (res.status === 401 && token && token === auth.token) onUnauthorized?.(token);
 		const body = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
-		const message = typeof body.error === 'string' ? body.error : `Request failed (${res.status}).`;
+		const message =
+			typeof body.error === 'string'
+				? body.error
+				: unreachable
+				? 'Could not reach the server: try again later.'
+				: `Request failed (${res.status}).`;
 		throw new ApiError(res.status, message, body);
 	}
 	return data as T;
@@ -164,7 +192,10 @@ export async function uploadImage(
 				typeof body.error === 'string' ? body.error : `Request failed (${xhr.status}).`;
 			reject(new ApiError(xhr.status, message, body));
 		};
-		xhr.onerror = xhr.ontimeout = () => reject(new ApiError(0, 'Could not reach the server.'));
+		xhr.onerror = xhr.ontimeout = () => {
+			unreachable = true;
+			reject(new ApiError(0, OFFLINE_MESSAGE));
+		};
 		xhr.send(data);
 	});
 }
