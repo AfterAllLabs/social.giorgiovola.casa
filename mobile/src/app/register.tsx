@@ -31,11 +31,22 @@ const inviterAvatar = (server: string, inviter: Inviter) =>
 			: server + inviter.avatar
 		: `${server}/avatar/${inviter.username}.png?size=150`);
 
+/** The `server` param when it is a bare https origin (+native-intent.tsx sets it from the link). */
+function linkedServer(value: string | undefined) {
+	if (!value) return null;
+	try {
+		const url = new URL(value);
+		return url.protocol === 'https:' && url.origin === value ? value : null;
+	} catch {
+		return null;
+	}
+}
+
 export default function Register() {
 	// invite: opened from a link (sgc-app://register?invite=…&server=…)
 	const params = useLocalSearchParams<{ server?: string; invite?: string }>();
 	const session = useSession();
-	const [server, setServer] = useState(params.server || DEFAULT_SERVER);
+	const [server, setServer] = useState(linkedServer(params.server) ?? DEFAULT_SERVER);
 	const [instance, setInstance] = useState<Instance | null>(null);
 	const [code, setCode] = useState(params.invite ?? '');
 	// a working code from a link is filled in: the field only shows to change it
@@ -166,6 +177,7 @@ export default function Register() {
 					<Notice>This is the first account on {host}, so no invite is needed.</Notice>
 				) : invite?.inviter ? (
 					<InviterCard
+						host={host}
 						inviter={invite.inviter}
 						avatar={inviterAvatar(server, invite.inviter)}
 						expiresAt={invite.expires_at}
@@ -287,11 +299,14 @@ export default function Register() {
 }
 
 function InviterCard({
+	host,
 	inviter,
 	avatar,
 	expiresAt,
 	onChangeCode
 }: {
+	/** the instance, so a link can't pass another one off as the usual */
+	host: string;
 	inviter: Inviter;
 	avatar: string;
 	expiresAt: string | null;
@@ -313,7 +328,7 @@ function InviterCard({
 				/>
 				<View style={{ flex: 1 }}>
 					<Txt size={13} muted>
-						You&apos;ve been invited by
+						You&apos;ve been invited to {host} by
 					</Txt>
 					<Txt numberOfLines={1}>
 						<Txt bold>{inviter.name}</Txt> <Txt muted>@{inviter.username}</Txt>

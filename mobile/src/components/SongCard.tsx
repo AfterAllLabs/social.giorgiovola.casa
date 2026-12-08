@@ -120,7 +120,11 @@ export function useSongPlayback(song: Song, where: Where, hasPreview = true) {
 	return { key, active, playing, loading, failed, canPlay, onPlay };
 }
 
-const open = (url: string) => Linking.openURL(url).catch(() => openLink(url));
+// a song's link comes from a post: only web links, never another app's scheme
+const open = (url: string) => {
+	if (!/^https?:\/\//i.test(url)) return;
+	Linking.openURL(url).catch(() => openLink(url));
+};
 
 /** A thin bar over the bottom edge of the card that fills as the preview plays. */
 function PreviewProgress({ song, playing }: { song: Song; playing: boolean }) {

@@ -115,7 +115,12 @@ const inContext = (path: string) => /^\/(post|user|hashtag)\//.test(path);
 
 /** The app screen for a web path of the instance; null when the app has none. */
 export function appPath(url: string): string | null {
-	const parts = url.split(/[?#]/)[0].split('/').filter(Boolean).map(decodeURIComponent);
+	let parts: string[];
+	try {
+		parts = url.split(/[?#]/)[0].split('/').filter(Boolean).map(decodeURIComponent);
+	} catch {
+		return null;
+	}
 	if (parts[0]?.startsWith('@')) {
 		const username = parts[0].slice(1);
 		return parts[1] ? `/post/${parts[1]}` : `/user/${username}`;
@@ -288,7 +293,9 @@ export function PushNotifications() {
 			if (!data.url) return;
 			// pages the app doesn't have open on the website
 			if (path) router.push(withAs(path, as));
-			else WebBrowser.openBrowserAsync(server + data.url).catch(() => {});
+			// a path of the instance only: right after the origin, `@host/…` would be another site
+			else if (data.url.startsWith('/'))
+				WebBrowser.openBrowserAsync(server + data.url).catch(() => {});
 		})();
 	}, [response, ready, signedIn, me, accounts, current, actAs, server]);
 

@@ -51,7 +51,7 @@ export default function ModerationAction() {
 			hint: 'They are signed out everywhere. Tell them the new password some other way.',
 			submit: 'Reset password'
 		}
-	}[action];
+	}[action] as { title: string; heading: string; hint: string; submit: string } | undefined;
 
 	async function submit() {
 		if (busy) return;
@@ -76,6 +76,8 @@ export default function ModerationAction() {
 		}
 	}
 
+	// an unknown ?action= has nothing to show
+	if (!copy) return null;
 	return (
 		<KeyboardAvoidingView behavior="padding" style={{ flex: 1 }} keyboardVerticalOffset={90}>
 			<Stack.Screen options={{ title: copy.title }} />
