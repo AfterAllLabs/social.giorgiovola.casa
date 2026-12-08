@@ -501,6 +501,8 @@ export type Report = {
 	account: { username: string; role: Role; banned: boolean; muted: boolean };
 	related_open: number;
 	can_moderate: boolean;
+	/** may resolve, dismiss or reopen it; missing from older servers, which allowed it */
+	can_review?: boolean;
 };
 
 /** GET /admin/log */

@@ -3,8 +3,8 @@ import type { Gif } from '#lib/types.js';
 
 /**
  * The favorite GIFs of the profile in use (GET /api/v1/me/gifs/favorites), shared by every GIF
- * picker on the page. Loaded the first time a picker opens and kept until the page reloads
- * (switching profile reloads it); the stars change it optimistically.
+ * picker on the page. Loaded the first time a picker opens and kept until the page reloads or
+ * the profile changes (switchTo resets it); the stars change it optimistically.
  */
 class GifFavorites {
 	/** newest first */
@@ -41,6 +41,13 @@ class GifFavorites {
 			}
 		})();
 		return this.#request;
+	}
+
+	/** Forgets the list: it was another profile's (switchTo). Loaded again when a picker opens. */
+	reset() {
+		this.items = [];
+		this.loaded = false;
+		this.error = null;
 	}
 
 	/** Saves or removes `gif`; throws the API's message when that fails (and undoes it). */

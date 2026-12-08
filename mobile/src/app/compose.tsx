@@ -72,9 +72,18 @@ const SAVE_DELAY_MS = 800;
 const VOICE_ONLY = 'A voice note can’t have images, a GIF, a poll or a song: only a caption.';
 const SONG_ONLY = 'A post with a song can only have text.';
 
+const postIdParam = (value: string | undefined) =>
+	value && /^\d{1,15}$/.test(value) ? value : undefined;
+
 /** Writing a post, a reply (?reply=id), a quote (?quote=id) or editing one (?edit=id). */
 export default function Compose() {
-	const params = useLocalSearchParams<{ reply?: string; quote?: string; edit?: string }>();
+	const raw = useLocalSearchParams<{ reply?: string; quote?: string; edit?: string }>();
+	// post ids, which go into API paths: anything else is ignored
+	const params = {
+		reply: postIdParam(raw.reply),
+		quote: postIdParam(raw.quote),
+		edit: postIdParam(raw.edit)
+	};
 	const { me, instance, server } = useSession();
 	const profiles = useKnownProfiles();
 	const insets = useSafeAreaInsets();

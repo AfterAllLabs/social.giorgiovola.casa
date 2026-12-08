@@ -23,6 +23,7 @@
 	let busy = $state(false);
 
 	const open = $derived(report.status === 'open');
+	const reviewable = $derived(report.can_review);
 	const subjectHref = $derived(
 		report.kind === 'post' && report.post?.id && !report.post.deleted
 			? `/@${report.target.username}/${report.post.id}`
@@ -154,9 +155,13 @@
 					>“{report.resolution_note}”</span
 				>{/if}
 		</p>
-		<div class="flex">
-			<Button size="sm" disabled={busy} onclick={() => setStatus('open')}>Reopen</Button>
-		</div>
+		{#if reviewable}
+			<div class="flex">
+				<Button size="sm" disabled={busy} onclick={() => setStatus('open')}>Reopen</Button>
+			</div>
+		{/if}
+	{:else if !reviewable}
+		<p class="text-[0.85em] text-muted">Another staff member has to handle this report.</p>
 	{:else}
 		<input
 			class="input py-[5px]! text-[0.9em]"

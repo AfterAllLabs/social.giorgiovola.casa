@@ -255,8 +255,8 @@ export async function addMembers(
 	groupId: number,
 	actorId: number,
 	ids: number[]
-): Promise<{ added: number[]; events: GroupMessage[] } | { error: string }> {
-	type Added = { added: number[]; eventIds: number[] } | { error: string };
+): Promise<{ added: number[]; events: GroupMessage[] } | { error: string; status?: number }> {
+	type Added = { added: number[]; eventIds: number[] } | { error: string; status?: number };
 	const result = await db.transaction(async (tx): Promise<Added> => {
 		// one add at a time per group, so concurrent ones can't go over the limit together
 		await tx
@@ -268,6 +268,8 @@ export async function addMembers(
 			.select({ id: group_members.user_id })
 			.from(group_members)
 			.where(eq(group_members.group_id, groupId));
+		// checked again under the lock: the actor may have been removed since the request began
+		if (!current.some((m) => m.id === actorId)) return { error: 'Group not found', status: 404 };
 		const fresh = ids.filter((id) => !current.some((m) => m.id === id));
 		if (fresh.length === 0) return { added: [], eventIds: [] };
 		if (current.length + fresh.length > LIMITS.groupMembers)
@@ -308,6 +310,8 @@ export async function removeMember(groupId: number, actorId: number, userId: num
 			.where(eq(group_chats.id, groupId))
 			.for('update');
 		if (!group) return nothing;
+		// only the owner removes others: checked again under the lock, ownership may have moved
+		if (actorId !== userId && group.owner_id !== actorId) return nothing;
 		const removed = await tx
 			.delete(group_members)
 			.where(and(eq(group_members.group_id, groupId), eq(group_members.user_id, userId)))

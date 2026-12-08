@@ -23,7 +23,20 @@ export type FetchMetaOptions = {
 	/** runs before every request (the link and each redirect), throws to refuse the URL */
 	check: (url: URL) => void | Promise<void>;
 	userAgent: string;
+	/**
+	 * makes the requests (the global fetch by default). The instance passes one that checks the
+	 * addresses it connects to, so a host can't resolve to a public address for `check` and a
+	 * private one for the request (DNS rebinding)
+	 */
+	fetch?: (
+		url: URL,
+		init: { signal: AbortSignal; headers: Record<string, string> }
+	) => Promise<Response>;
 };
+
+/** The global fetch, leaving redirects to the caller (each hop goes through `check`). */
+const manualFetch = (url: URL, init: { signal: AbortSignal; headers: Record<string, string> }) =>
+	fetch(url, { ...init, redirect: 'manual' });
 
 /** http(s) on the default ports, without credentials. */
 export function checkUrlShape(url: URL) {
@@ -38,8 +51,7 @@ export async function fetchMeta(start: string, options: FetchMetaOptions): Promi
 	let url = new URL(start);
 	for (let hop = 0; ; hop++) {
 		await options.check(url);
-		const res = await fetch(url, {
-			redirect: 'manual',
+		const res = await (options.fetch ?? manualFetch)(url, {
 			signal,
 			headers: {
 				'user-agent': options.userAgent,
@@ -86,8 +98,7 @@ export async function fetchImage(
 		// an http image would be mixed content, and so would a redirect to one
 		if (url.protocol !== 'https:') return null;
 		await options.check(url);
-		const res = await fetch(url, {
-			redirect: 'manual',
+		const res = await (options.fetch ?? manualFetch)(url, {
 			signal,
 			headers: { 'user-agent': options.userAgent, accept: 'image/*' }
 		});
@@ -203,14 +214,18 @@ export function parseMeta(html: string, base: URL): Meta | null {
 	const tags = new Map<string, string>();
 	for (const [tag] of head.matchAll(/<meta\s[^>]*>/gi)) {
 		const attrs = new Map<string, string>();
-		for (const m of tag.matchAll(/([a-zA-Z:_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g))
+		// the lookbehind starts a name only where one begins: without it a long run of name
+		// characters with no `=` is retried from each of its characters, quadratic in its length
+		for (const m of tag.matchAll(
+			/(?<![a-zA-Z:_-])([a-zA-Z:_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g
+		))
 			attrs.set(m[1].toLowerCase(), m[2] ?? m[3] ?? m[4] ?? '');
 		const key = (attrs.get('property') ?? attrs.get('name') ?? '').toLowerCase();
 		const content = attrs.get('content');
 		// the first one wins, like in most crawlers
 		if (key && content !== undefined && !tags.has(key)) tags.set(key, content);
 	}
-	const titleTag = head.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1];
+	const titleTag = titleOf(head);
 
 	const title = clean(tags.get('og:title') ?? tags.get('twitter:title') ?? titleTag, MAX_TITLE);
 	if (!title) return null;
@@ -227,6 +242,20 @@ export function parseMeta(html: string, base: URL): Meta | null {
 		tags.get('twitter:image:src');
 	const image = rawImage ? httpsUrl(decodeEntities(rawImage.trim()), base) : null;
 	return { title, description, image, site_name };
+}
+
+/**
+ * The text of the first <title>. Found with indexOf rather than a regex: a lazy match from every
+ * `<title` of a page full of them, none closed, is quadratic in the page's size.
+ */
+function titleOf(head: string) {
+	const lower = head.toLowerCase();
+	const start = lower.indexOf('<title');
+	if (start === -1) return undefined;
+	const open = lower.indexOf('>', start);
+	if (open === -1) return undefined;
+	const close = lower.indexOf('</title>', open + 1);
+	return close === -1 ? undefined : head.slice(open + 1, close);
 }
 
 /** A Meta received from elsewhere (the worker), held to the same limits as parseMeta. */
@@ -275,6 +304,8 @@ function decodeEntities(s: string) {
 				code[1] === 'x' || code[1] === 'X' ? parseInt(code.slice(2), 16) : Number(code.slice(1));
 			return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : entity;
 		}
-		return named[code.toLowerCase()] ?? entity;
+		const name = code.toLowerCase();
+		// own keys only: `&constructor;` would find Object.prototype's
+		return Object.hasOwn(named, name) ? named[name] : entity;
 	});
 }

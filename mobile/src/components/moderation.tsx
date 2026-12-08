@@ -111,6 +111,7 @@ export function ReportCard({
 	const [note, setNote] = useState('');
 	const [busy, setBusy] = useState(false);
 	const open = report.status === 'open';
+	const reviewable = report.can_review ?? true;
 	const post = report.post;
 	const account = report.account;
 
@@ -281,14 +282,20 @@ export function ReportCard({
 						{report.resolved_at ? ` · ${fullDate(report.resolved_at)}` : ''}
 						{report.resolution_note ? <Txt size={13}>{`\n“${report.resolution_note}”`}</Txt> : null}
 					</Txt>
-					<Button
-						size="sm"
-						label="Reopen"
-						style={{ alignSelf: 'flex-start' }}
-						disabled={busy}
-						onPress={() => setStatus('open')}
-					/>
+					{reviewable ? (
+						<Button
+							size="sm"
+							label="Reopen"
+							style={{ alignSelf: 'flex-start' }}
+							disabled={busy}
+							onPress={() => setStatus('open')}
+						/>
+					) : null}
 				</>
+			) : !reviewable ? (
+				<Txt size={13} muted>
+					Another staff member has to handle this report.
+				</Txt>
 			) : (
 				<>
 					<Input

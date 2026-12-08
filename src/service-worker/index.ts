@@ -173,13 +173,15 @@ async function navigate(event: FetchEvent, url: URL): Promise<Response> {
 /** An image: the saved copy, else the network's (saved while signed in). */
 async function media(event: FetchEvent, url: URL): Promise<Response> {
 	const key = url.href;
-	const hit = await lookup([MEDIA_CACHE], key);
+	// saved copies only for whoever is signed in: the marker goes when they sign out, and the
+	// copies may not have been cleared yet
+	const session = await readOfflineSession();
+	const hit = session && (await lookup([MEDIA_CACHE], key));
 	if (hit) return hit;
 	const res = await fetch(event.request);
-	if (res.status === 200) {
-		const session = await readOfflineSession();
-		if (session) event.waitUntil(store(MEDIA_CACHE, key, res.clone(), session));
-	}
+	// no-store: the server says it mustn't be kept
+	if (session && res.status === 200 && !/no-store/i.test(res.headers.get('Cache-Control') ?? ''))
+		event.waitUntil(store(MEDIA_CACHE, key, res.clone(), session));
 	return res;
 }
 

@@ -3,6 +3,7 @@ import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { generateAvatar } from '#lib/server/avatar.js';
 import { avatarSize } from '#lib/server/avatarSize.js';
 import { LRU } from '#lib/server/cache.js';
+import { cardFor } from '#lib/server/cardRenders.js';
 import { eq } from 'drizzle-orm';
 import { db, users } from '#lib/server/db/index.js';
 
@@ -10,7 +11,7 @@ import { db, users } from '#lib/server/db/index.js';
 const cache = new LRU<Uint8Array<ArrayBuffer>>(300);
 
 // Discord and social cards don't accept SVGs, so render a PNG for those
-export const GET: RequestHandler = async ({ params, url }) => {
+export const GET: RequestHandler = async ({ params, url, getClientAddress }) => {
 	const size = avatarSize(url.searchParams.get('size'), 512);
 	const key = `${params.username}:${size}`;
 
@@ -23,11 +24,19 @@ export const GET: RequestHandler = async ({ params, url }) => {
 			.where(eq(users.username, params.username));
 		if (found.length === 0) return new Response('Not found', { status: 404 });
 
-		const img = await loadImage(Buffer.from(generateAvatar(params.username, size)));
-		const canvas = createCanvas(size, size);
-		canvas.getContext('2d').drawImage(img, 0, 0, size, size);
-		buffer = new Uint8Array(canvas.toBuffer('image/png'));
-		cache.set(key, buffer);
+		// drawn like the social cards: rate limited, one at a time, the same one only once
+		const result = await cardFor(cache, key, getClientAddress, async () => {
+			const img = await loadImage(Buffer.from(generateAvatar(params.username, size)));
+			const canvas = createCanvas(size, size);
+			canvas.getContext('2d').drawImage(img, 0, 0, size, size);
+			return new Uint8Array(canvas.toBuffer('image/png'));
+		});
+		if (!(result instanceof Uint8Array))
+			return new Response(result.status === 429 ? 'Too many requests' : 'Busy, try again', {
+				status: result.status,
+				headers: { 'Retry-After': String(result.retryAfter), 'Cache-Control': 'no-store' }
+			});
+		buffer = result;
 	}
 	return new Response(buffer, {
 		headers: {

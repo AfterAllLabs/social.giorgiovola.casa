@@ -1,5 +1,10 @@
+import { lookup as lookupCallback, type LookupAddress, type LookupOptions } from 'node:dns';
 import { lookup } from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
 import { isIP } from 'node:net';
+import { Readable, pipeline } from 'node:stream';
+import zlib from 'node:zlib';
 import { eq, inArray, lt } from 'drizzle-orm';
 import {
 	FETCH_TIMEOUT_MS,
@@ -65,7 +70,7 @@ export function checkLinkPreviewConfig() {
 
 const ownHost = (() => {
 	try {
-		return PUBLIC_URL ? new URL(PUBLIC_URL).host.toLowerCase() : null;
+		return PUBLIC_URL ? new URL(PUBLIC_URL).host.toLowerCase().replace(/\.$/, '') : null;
 	} catch {
 		return null;
 	}
@@ -78,7 +83,7 @@ export function firstExternalLink(content: string): string | null {
 	for (const link of extractLinks(unwrapMarkdownImages(content))) {
 		if (link.length > MAX_URL) continue;
 		const url = new URL(link);
-		if (url.host.toLowerCase() === ownHost) continue;
+		if (url.host.toLowerCase().replace(/\.(?=:|$)/, '') === ownHost) continue;
 		url.hash = '';
 		return url.href;
 	}
@@ -152,6 +157,7 @@ function toPreview(row: Row): LinkPreview | null {
 // one fetch per URL at a time, and only a few at once, so a timeline full of new links can't
 // flood the server
 const inFlight = new Map<string, Promise<void>>();
+const MAX_QUEUED = 500;
 let running = 0;
 const queue: (() => void)[] = [];
 let workerDownUntil = 0;
@@ -160,6 +166,8 @@ function refresh(url: string): Promise<void> {
 	const pending = inFlight.get(url);
 	if (pending) return pending;
 	if (LINK_PREVIEWS === 'remote' && Date.now() < workerDownUntil) return Promise.resolve();
+	// a backlog this long is hours of fetches: skip, no row is written so it's asked again later
+	if (queue.length >= MAX_QUEUED) return Promise.resolve();
 	const job = (async () => {
 		if (running >= MAX_CONCURRENT) await new Promise<void>((resolve) => queue.push(resolve));
 		running++;
@@ -215,12 +223,15 @@ const absolute = (path: string) => (PUBLIC_URL ? PUBLIC_URL.replace(/\/+$/, '') 
 
 /** Downloads the page from this server: every hop must resolve to public addresses only. */
 function localMeta(url: string): Promise<Meta | null> {
-	return fetchMeta(url, { check: assertPublic, userAgent }).catch(() => null);
+	return fetchMeta(url, { check: assertPublic, userAgent, fetch: pinnedFetch }).catch(() => null);
 }
 
 /** Downloads the page's image from this server, with the same checks as the page. */
 async function localImage(source: string) {
-	return (await fetchImage(source, { check: assertPublic, userAgent }))?.bytes ?? null;
+	return (
+		(await fetchImage(source, { check: assertPublic, userAgent, fetch: pinnedFetch }))?.bytes ??
+		null
+	);
 }
 
 /**
@@ -294,12 +305,89 @@ async function remoteMeta(url: string): Promise<Meta | null> {
 
 async function assertPublic(url: URL) {
 	checkUrlShape(url);
-	const host = url.hostname.replace(/^\[|\]$/g, '');
+	const host = url.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '');
 	if (host.toLowerCase() === ownHost?.split(':')[0]) throw new Error('own host');
 	const addresses = isIP(host)
 		? [host]
 		: (await lookup(host, { all: true, verbatim: true })).map((a) => a.address);
 	if (addresses.length === 0 || addresses.some(isPrivate)) throw new Error('private address');
+}
+
+/**
+ * The address lookup of pinnedFetch: refuses a host with any private address. assertPublic already
+ * looked, but a host with a short TTL can answer differently the second time (DNS rebinding), so
+ * the addresses actually connected to are checked again here. IP literals skip the lookup, and
+ * assertPublic has checked those.
+ */
+function publicLookup(
+	hostname: string,
+	options: LookupOptions,
+	callback: (err: Error | null, address?: string | LookupAddress[], family?: number) => void
+) {
+	lookupCallback(hostname, { ...options, all: true, verbatim: true }, (err, addresses) => {
+		if (err) return callback(err);
+		const list = addresses as unknown as LookupAddress[];
+		if (list.length === 0 || list.some((a) => isPrivate(a.address)))
+			return callback(new Error('private address'));
+		if (options.all) callback(null, list);
+		else callback(null, list[0].address, list[0].family);
+	});
+}
+
+/**
+ * fetch for LINK_PREVIEWS=local, made with node:http(s) so the addresses it connects to go through
+ * publicLookup (fetch has no way to check them). Redirects aren't followed, like fetch with
+ * redirect: 'manual'; compressed bodies are decoded.
+ */
+function pinnedFetch(
+	url: URL,
+	init: { signal: AbortSignal; headers: Record<string, string> }
+): Promise<Response> {
+	const client = url.protocol === 'https:' ? https : http;
+	return new Promise((resolve, reject) => {
+		const req = client.request(
+			url,
+			{
+				method: 'GET',
+				headers: { ...init.headers, 'accept-encoding': 'gzip, deflate, br' },
+				lookup: publicLookup as never,
+				signal: init.signal,
+				agent: false
+			},
+			(res) => {
+				const headers = new Headers();
+				for (let i = 0; i + 1 < res.rawHeaders.length; i += 2)
+					headers.append(res.rawHeaders[i], res.rawHeaders[i + 1]);
+				const encoding = (headers.get('content-encoding') ?? '').trim().toLowerCase();
+				const decoder =
+					encoding === 'gzip' || encoding === 'x-gzip'
+						? zlib.createGunzip()
+						: encoding === 'deflate'
+						? zlib.createInflate()
+						: encoding === 'br'
+						? zlib.createBrotliDecompress()
+						: null;
+				let body: Readable = res;
+				if (decoder) {
+					headers.delete('content-encoding');
+					headers.delete('content-length');
+					body = pipeline(res, decoder, () => {});
+				}
+				const status = res.statusCode ?? 0;
+				try {
+					const stream =
+						status === 204 || status === 304 ? null : (Readable.toWeb(body) as ReadableStream);
+					resolve(new Response(stream, { status, headers }));
+				} catch (e) {
+					// a status Response doesn't allow
+					res.destroy();
+					reject(e);
+				}
+			}
+		);
+		req.on('error', reject);
+		req.end();
+	});
 }
 
 function ipv4Private(ip: string) {
@@ -342,13 +430,20 @@ function isPrivate(ip: string) {
 	const toV4 = (hi: number, lo: number) => `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
 	// ::ffff:a.b.c.d (mapped) and 64:ff9b::a.b.c.d (NAT64) reach IPv4 addresses
 	if (g.slice(0, 5).every((n) => n === 0) && g[5] === 0xffff) return ipv4Private(toV4(g[6], g[7]));
+	// ::ffff:0:a.b.c.d (translated) too
+	if (g.slice(0, 4).every((n) => n === 0) && g[4] === 0xffff && g[5] === 0)
+		return ipv4Private(toV4(g[6], g[7]));
 	if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((n) => n === 0))
 		return ipv4Private(toV4(g[6], g[7]));
+	// local-use NAT64 (64:ff9b:1::/48) can translate to anything
+	if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1) return true;
 	// ::, ::1 and the deprecated IPv4-compatible range
 	if (g.slice(0, 6).every((n) => n === 0)) return true;
 	return (
 		(g[0] & 0xfe00) === 0xfc00 || // unique local
 		(g[0] & 0xffc0) === 0xfe80 || // link local
+		(g[0] & 0xffc0) === 0xfec0 || // site local (deprecated)
+		(g[0] === 0x100 && g[1] === 0 && g[2] === 0 && g[3] === 0) || // discard
 		(g[0] & 0xff00) === 0xff00 || // multicast
 		g[0] === 0x2002 || // 6to4, may wrap a private IPv4
 		(g[0] === 0x2001 && g[1] === 0) || // Teredo

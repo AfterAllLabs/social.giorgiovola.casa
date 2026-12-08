@@ -30,7 +30,8 @@ export const searchSongs = (query: string, cursor: string | null, signal?: Abort
 export const resolveSong = (url: string) =>
 	api<SongResult>(`music/tracks/resolve?url=${encodeURIComponent(url)}`);
 
-export const trackLyrics = (id: string) => api<TrackLyrics>(`music/tracks/${id}/lyrics`);
+export const trackLyrics = (id: string) =>
+	api<TrackLyrics>(`music/tracks/${encodeURIComponent(id)}/lyrics`);
 
 /** What a post or message sends for a song: the id, and the lyric lines when the author chose some. */
 export const songBody = (song: Song) => ({

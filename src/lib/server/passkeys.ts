@@ -15,12 +15,15 @@ const MAX_CHALLENGES = 10_000;
 type Ceremony = 'register' | 'login';
 type Pending = { challenge: string; ceremony: Ceremony; accountId: number | null; expires: number };
 
-// challenges live in memory like the rate limits: a restart only fails ceremonies in progress
-const pending = new Map<string, Pending>();
+// challenges live in memory like the rate limits: a restart only fails ceremonies in progress.
+// One map per ceremony: anyone can ask for login options, and a loop of them must not push out
+// the registrations of signed-in accounts
+const pendingBy: Record<Ceremony, Map<string, Pending>> = { register: new Map(), login: new Map() };
 
 setInterval(() => {
 	const now = Date.now();
-	for (const [key, p] of pending) if (p.expires <= now) pending.delete(key);
+	for (const pending of Object.values(pendingBy))
+		for (const [key, p] of pending) if (p.expires <= now) pending.delete(key);
 }, 60_000).unref?.();
 
 const cookieOptions = { path: '/', httpOnly: true, sameSite: 'strict' } as const;
@@ -56,7 +59,8 @@ export function saveChallenge(
 	accountId: number | null
 ) {
 	const old = cookies.get(CHALLENGE_COOKIE);
-	if (old) pending.delete(old);
+	if (old) for (const map of Object.values(pendingBy)) map.delete(old);
+	const pending = pendingBy[ceremony];
 	// maps iterate in insertion order, so this drops the oldest
 	for (const key of pending.keys()) {
 		if (pending.size < MAX_CHALLENGES) break;
@@ -79,6 +83,7 @@ export function takeChallenge(
 	const key = typeof challengeId === 'string' && challengeId ? challengeId : fromCookie;
 	if (!key) return null;
 	if (key === fromCookie) cookies.delete(CHALLENGE_COOKIE, cookieOptions);
+	const pending = pendingBy[ceremony];
 	const p = pending.get(key);
 	pending.delete(key);
 	if (!p || p.ceremony !== ceremony || p.expires <= Date.now()) return null;

@@ -18,7 +18,11 @@ export default function ShareImageScreen() {
 	const { post, username } = useLocalSearchParams<{ post?: string; username?: string }>();
 	const postId = post ? Number(post) : NaN;
 	const validId = Number.isInteger(postId) && postId > 0;
-	const filename = username && validId ? `sgc-${username}-${postId}.png` : 'sgc-post.png';
+	// the name of a file in the cache: only a real username, never a path
+	const filename =
+		username && /^[A-Za-z0-9_]{1,32}$/.test(username) && validId
+			? `sgc-${username}-${postId}.png`
+			: 'sgc-post.png';
 	const insets = useSafeAreaInsets();
 	const { width: winW, height: winH } = useWindowDimensions();
 

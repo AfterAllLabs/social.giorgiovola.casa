@@ -372,6 +372,9 @@ export async function resolveTrackLink(raw: string): Promise<number | null> {
 		if (
 			url.protocol !== 'https:' ||
 			url.hostname.toLowerCase() !== SHORT_HOST ||
+			url.port ||
+			url.username ||
+			url.password ||
 			!/^\/s\/[A-Za-z0-9]{1,64}\/?$/.test(url.pathname)
 		)
 			return null;

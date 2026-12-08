@@ -13,7 +13,9 @@ const FILE_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
 
 /** An uploaded avatar (a file name under avatars/ in storage) and its type, or null. */
 export async function readAvatarFile(file: string) {
-	const type = types[file.split('.').pop()?.toLowerCase() ?? ''];
+	const ext = file.split('.').pop()?.toLowerCase() ?? '';
+	// own keys only: `x.constructor` would find Object.prototype's
+	const type = Object.hasOwn(types, ext) ? types[ext] : null;
 	if (!type || !FILE_RE.test(file)) return null;
 	const object = await storage.get(`avatars/${file}`);
 	return object ? { body: object.body, type } : null;

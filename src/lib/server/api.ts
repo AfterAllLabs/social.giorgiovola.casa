@@ -121,12 +121,35 @@ export function requireAdmin(locals: App.Locals) {
 // ---------------------------------------------------------------------------------------------
 // input
 
+// BODY_SIZE_LIMIT is sized for uploads; no JSON body comes anywhere near this
+const MAX_JSON_BYTES = 1024 * 1024;
+
+/** The body as text, or a 413 once it goes over `max` bytes (declared or actually sent). */
+async function readText(request: Request, max: number) {
+	if (Number(request.headers.get('content-length') ?? 0) > max) fail(413, 'Request body too large');
+	const reader = request.body?.getReader();
+	if (!reader) return '';
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		size += value.byteLength;
+		if (size > max) {
+			await reader.cancel().catch(() => {});
+			fail(413, 'Request body too large');
+		}
+		chunks.push(value);
+	}
+	return Buffer.concat(chunks).toString('utf8');
+}
+
 /**
  * The JSON object body of a request. An empty body is `{}` (clients send `Content-Type:
  * application/json` on every write, see /api.txt), anything that isn't an object is a 400.
  */
 export async function readJson(request: Request): Promise<Record<string, unknown>> {
-	const text = await request.text();
+	const text = await readText(request, MAX_JSON_BYTES);
 	if (!text.trim()) return {};
 	let value: unknown;
 	try {

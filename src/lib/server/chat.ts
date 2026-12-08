@@ -1,6 +1,7 @@
 import type { ShareRecipient, User } from '#lib/types.js';
 import { created, fail, rateLimit } from './api.js';
 import { audioPending, sendWithAudio } from './stagedAudio.js';
+import { assertStillAllowed } from './moderation.js';
 import {
 	addMembers,
 	createGroup,
@@ -265,8 +266,11 @@ export async function sendDirect(locals: App.Locals, me: User, username: string,
 			body.audio,
 			'dm',
 			async (audio, deferred) => {
-				// sent later: they may have blocked each other meanwhile
-				if (deferred) await checkCanMessage(me, peer);
+				// sent later: they may have blocked each other, or the sender been muted, meanwhile
+				if (deferred) {
+					await assertStillAllowed(me.id, locals.accountId);
+					await checkCanMessage(me, peer);
+				}
 				const message = await sendMessage(me, peer, body.content, [], replyTo, null, audio);
 				void publishMessage(message, me.id, peer.id, me.name);
 				return message;
@@ -494,7 +498,8 @@ export async function sendToGroup(
 			body.audio,
 			'dm',
 			async (audio, deferred) => {
-				// sent later: the members may have changed meanwhile
+				// sent later: the members may have changed, or the sender been muted, meanwhile
+				if (deferred) await assertStillAllowed(me.id, locals.accountId);
 				const current = deferred ? await groupOf(me, group.id) : group;
 				const message = await sendGroupMessage(
 					current.id,
@@ -520,9 +525,13 @@ export async function sendToGroup(
 	}
 	const images = thrown(await saveMessageImages(body, me.id));
 	let message;
+	let current;
 	try {
+		// saving the images takes a while: the sender may have been removed meanwhile, and the
+		// message goes to who is a member now
+		current = await groupOf(me, group.id);
 		message = await sendGroupMessage(
-			group.id,
+			current.id,
 			me,
 			body.content,
 			images,
@@ -538,8 +547,8 @@ export async function sendToGroup(
 	void publishGroupMessage(
 		message,
 		me.id,
-		group.members.map((m) => m.id),
-		group.name
+		current.members.map((m) => m.id),
+		current.name
 	);
 	return created(message);
 }
@@ -620,7 +629,7 @@ export async function addToGroup(me: User, id: number | null, rawUsernames: unkn
 	thrown(manageLimited(me.id));
 	const ids = thrown(await resolveNewMembers(me.id, usernames));
 	const result = await addMembers(group.id, me.id, ids);
-	if ('error' in result) fail(400, result.error);
+	if ('error' in result) fail(result.status ?? 400, result.error);
 	if (result.added.length > 0)
 		void publishGroupUpdated(
 			group.id,

@@ -134,7 +134,10 @@ async function send(post: Post) {
 		})
 	);
 
-	const res = await fetch(DISCORD_WEBHOOK_URL + '?wait=false', {
+	// the webhook URL may have a query of its own (?thread_id=)
+	const webhook = new URL(DISCORD_WEBHOOK_URL);
+	webhook.searchParams.set('wait', 'false');
+	const res = await fetch(webhook, {
 		method: 'POST',
 		body: form,
 		signal: AbortSignal.timeout(10000)

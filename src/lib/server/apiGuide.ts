@@ -976,7 +976,8 @@ POST /uploads                         signed in, not muted
   at most 10 MB. It is compressed right away and kept for you for a day: pass its id in
   "uploads" when posting or messaging. 201: { "id": "uuid" }. 30 a minute per account (its
   identities share them). Images above 100 million pixels (all the frames of an animation
-  together) are refused with a 400.
+  together) are refused with a 400. 429 when 100 of your uploads are already waiting to be
+  used: send them or DELETE some first.
   (Browsers on the website send multipart with an "image" field instead.)
 DELETE /uploads/:id                   an upload you no longer need → 204
   Also deletes a staged voice note or an open voice note session (see Voice notes). 404 when
@@ -1212,11 +1213,13 @@ GET /admin/reports?status=open|resolved|dismissed|all&username=   staff, paginat
                      "edited": false },         // changed since it was reported
     "account": { "username", "role", "banned", "muted" },   // the account behind target
     "related_open": 2,      // other open reports of the same post (or profile)
-    "can_moderate": true }  // you may act on that account
+    "can_moderate": true,   // you may act on that account (mute, ban, delete the post)
+    "can_review": true }    // you may resolve, dismiss or reopen it
 PATCH /admin/reports/:id   staff
   Body: { "status": "resolved" | "dismissed" | "open", "note"? (max 500, for the staff),
           "related"?: true }   // also close the other open reports of the same post/profile
-  200: { "updated": 2, "message" }. 400 bad status, 404 unknown report.
+  200: { "updated": 2, "message" }. 400 bad status, 404 unknown report, 403 when the report is
+  against your own account, or (for mods) against another mod or an admin.
 
 GET /admin/users?q=&filter=all|reported|banned|muted|staff   staff, paginated (default 25)
   Accounts, newest first ("reported": accounts with open reports, most reported first). ?q=

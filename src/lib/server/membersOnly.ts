@@ -30,6 +30,9 @@ function isPublic(event: RequestEvent) {
 	if (path.startsWith('/api/')) return PUBLIC_API.has(path);
 	// the API reference, which holds no user content
 	if (path === '/api.txt') return true;
+	// read by Apple and Google (never signed in) to let the app open invite links and use passkeys
+	if (path === '/.well-known/apple-app-site-association' || path === '/.well-known/assetlinks.json')
+		return true;
 	return isPublicPage(event.route.id);
 }
 

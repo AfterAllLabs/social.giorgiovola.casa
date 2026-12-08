@@ -14,8 +14,10 @@ type Quote = User & { id: number; content: string };
 /** Who liked or regiorged a post, and the posts quoting it. */
 export default function PostPeople() {
 	const { id, tab: initial } = useLocalSearchParams<{ id: string; tab?: Tab }>();
-	const [tab, setTab] = useState<Tab>(initial ?? 'likes');
-	const list = usePaged<User | Quote>(`posts/${id}/${tab}`, (item) =>
+	const [tab, setTab] = useState<Tab>(
+		initial === 'regiorgs' || initial === 'quotes' ? initial : 'likes'
+	);
+	const list = usePaged<User | Quote>(`posts/${Number(id) || 0}/${tab}`, (item) =>
 		'id' in item ? item.id : item.username
 	);
 	// the likes and regiorgs of the post were looked at

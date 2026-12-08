@@ -1,7 +1,8 @@
-import { and, eq, isNotNull, lte, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, lte, or, sql } from 'drizzle-orm';
 import { db, moderation_log, users } from './db/index.js';
+import { fail } from './api.js';
 import { hit, isLimited } from './ratelimit.js';
-import { closeBotStreams } from './realtime.js';
+import { closeBotStreams, closeProfileStreams } from './realtime.js';
 import { revokeAllSessions } from './session.js';
 
 export type Role = 'user' | 'mod' | 'admin';
@@ -81,6 +82,18 @@ export function canModerate(locals: App.Locals, target: Pick<ModerationTarget, '
 	);
 }
 
+/**
+ * Whether the signed in staff member may close or reopen reports against this account: never their
+ * own, mods only those of people they outrank, admins any other account (someone has to handle
+ * reports against an admin).
+ */
+export function canReview(locals: App.Locals, target: Pick<ModerationTarget, 'id' | 'role'>) {
+	return (
+		canModerate(locals, target) ||
+		(locals.role === 'admin' && locals.accountId !== null && locals.accountId !== target.id)
+	);
+}
+
 /** Whether the signed in staff member may delete a post written by an account with this role. */
 export const canDeletePostOf = (locals: App.Locals, authorRole: Role) =>
 	isStaff(locals.role) && outranks(locals.role, authorRole);
@@ -141,10 +154,13 @@ export async function banAccount(id: number, reason: string | null, until: Date 
 	await revokeAllSessions(id);
 	// the bot API checks bans per request, open bot streams have to be ended
 	const owned = await db
-		.select({ id: users.id })
+		.select({ id: users.id, bot: users.bot })
 		.from(users)
-		.where(and(eq(users.owner_id, id), eq(users.bot, true)));
-	closeBotStreams(owned.map((b) => b.id));
+		.where(eq(users.owner_id, id));
+	closeBotStreams(owned.filter((p) => p.bot).map((b) => b.id));
+	// the accounts its identities are shared with can't use them while it is banned, and their
+	// open streams were only checked when they opened
+	closeProfileStreams(owned.filter((p) => !p.bot).map((p) => p.id));
 }
 
 export const unbanAccount = (id: number) =>
@@ -227,6 +243,26 @@ export async function stillBanned(account: {
 setInterval(() => {
 	liftExpired().catch((e) => console.error('moderation: lifting expired bans failed', e));
 }, 60_000).unref?.();
+
+/**
+ * Refuses (403) work that finishes after the request that asked for it (a voice note sent once it
+ * is processed) when the profile, its owner or `accountId` was banned or muted meanwhile: the
+ * request was only checked when it came in.
+ */
+export async function assertStillAllowed(profileId: number, accountId: number | null = null) {
+	const ids = accountId === null ? [profileId] : [profileId, accountId];
+	const rows = await db
+		.select({ banned_at: users.banned_at, muted_at: users.muted_at })
+		.from(users)
+		.where(
+			or(
+				inArray(users.id, ids),
+				sql`${users.id} = (SELECT owner_id FROM ${users} WHERE id = ${profileId})`
+			)
+		);
+	if (rows.some((r) => r.banned_at)) fail(403, 'This account has been banned.');
+	if (rows.some((r) => r.muted_at)) fail(403, "You are muted and can't post or send messages.");
+}
 
 /** What a muted account is told when it tries to post or send a message. */
 export const mutedMessage = (locals: App.Locals) =>

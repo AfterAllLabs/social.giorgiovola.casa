@@ -258,6 +258,12 @@ export function stop() {
 	if ('mediaSession' in navigator) navigator.mediaSession.metadata = null;
 }
 
+/** Stops a voice note from a chat: it belongs to the profile that was in use (switchTo). */
+export function stopPrivate() {
+	const track = player.track;
+	if (track && !isSongTrack(track) && track.note.url.startsWith('/dm-uploads/')) stop();
+}
+
 export function cycleRate() {
 	const next = RATES[(RATES.indexOf(player.rate as (typeof RATES)[number]) + 1) % RATES.length];
 	player.rate = next;

@@ -4,6 +4,7 @@
 	import NewTokenPanel from './NewToken.svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { api, messageOf } from '#lib/api.js';
+	import { forgetOffline } from '#lib/offline.svelte.js';
 	import { DAY, hintClass, sectionClass, type NewToken, type Session } from '#lib/settings.js';
 
 	let { account, sessions }: { account: string; sessions: Session[] } = $props();
@@ -35,8 +36,11 @@
 			? 'Sign out of this browser?'
 			: 'Revoke this session? It is signed out right away.';
 		if (!confirm(message)) return;
-		run(() => api(`auth/sessions/${id}`, { method: 'DELETE' })).then((ok) => {
-			if (ok && current) location.href = '/';
+		run(() => api(`auth/sessions/${id}`, { method: 'DELETE' })).then(async (ok) => {
+			if (!ok || !current) return;
+			// signed out of this browser: nothing read here stays on the device, like /logout
+			await forgetOffline();
+			location.href = '/';
 		});
 	}
 
