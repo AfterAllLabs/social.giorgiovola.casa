@@ -45,6 +45,8 @@ type Entry = {
 	status: AudioUploadStatus;
 	/** receiving: the size of each chunk received, by index */
 	chunks: Map<number, number>;
+	/** receiving: chunks being written, counted against the size limit before they land */
+	writing: Map<string, number>;
 	result: ProcessedAudio | null;
 	error: string | null;
 	/** settles when processing ends, whatever the outcome */
@@ -114,6 +116,7 @@ const newEntry = (userId: number, status: AudioUploadStatus): Entry => ({
 	expires: Date.now() + TTL_MS,
 	status,
 	chunks: new Map(),
+	writing: new Map(),
 	result: null,
 	error: null,
 	processed: null,
@@ -176,8 +179,14 @@ export async function stageAudio(userId: number, data: Uint8Array): Promise<Audi
 	await stagingReady;
 	const id = crypto.randomUUID();
 	const entry = newEntry(userId, 'processing');
-	await fs.promises.writeFile(inputOf(id), data);
+	// counted from now: concurrent uploads must not all pass the check while this one is written
 	entries.set(id, entry);
+	try {
+		await fs.promises.writeFile(inputOf(id), data);
+	} catch (e) {
+		drop(id);
+		throw e;
+	}
 	startProcessing(id, entry);
 	return answer(id, entry);
 }
@@ -215,19 +224,34 @@ export async function putAudioChunk(userId: number, id: string, n: number, data:
 	if (data.byteLength === 0) fail(400, 'Missing chunk: send its bytes as the body');
 	if (data.byteLength > MAX_CHUNK_BYTES)
 		fail(413, `Chunk too big, max size is ${MAX_CHUNK_BYTES / 1024 / 1024}mb`);
+	// chunks still being written count too, so parallel requests can't each pass the check
 	let total = data.byteLength;
 	for (const [i, size] of entry.chunks) if (i !== n) total += size;
+	for (const size of entry.writing.values()) total += size;
 	if (total > MAX_AUDIO_INPUT_BYTES)
 		fail(413, `Recording too big, max size is ${MAX_AUDIO_INPUT_BYTES / 1024 / 1024}mb`);
 	// written aside and renamed, so a retry racing the first attempt never leaves half a chunk
 	const tmp = `${chunkOf(id, n)}.${crypto.randomUUID()}`;
-	await fs.promises.writeFile(tmp, data);
-	// completed or discarded while it was written
-	if (entries.get(id) !== entry || entry.status !== 'receiving') {
-		await fs.promises.rm(tmp, { force: true });
+	entry.writing.set(tmp, data.byteLength);
+	try {
+		await fs.promises.writeFile(tmp, data);
+		// completed or discarded while it was written
+		if (entries.get(id) !== entry || entry.status !== 'receiving') {
+			await fs.promises.rm(tmp, { force: true });
+			fail(409, 'This upload is already complete');
+		}
+		await fs.promises.rename(tmp, chunkOf(id, n));
+	} catch (e) {
+		await fs.promises.rm(tmp, { force: true }).catch(() => {});
+		throw e;
+	} finally {
+		entry.writing.delete(tmp);
+	}
+	// discarded during the rename: nothing would delete the chunk later
+	if (entries.get(id) !== entry) {
+		await fs.promises.rm(chunkOf(id, n), { force: true }).catch(() => {});
 		fail(409, 'This upload is already complete');
 	}
-	await fs.promises.rename(tmp, chunkOf(id, n));
 	entry.chunks.set(n, data.byteLength);
 	return { id, chunk: n, received: entry.chunks.size };
 }
@@ -241,6 +265,13 @@ export async function completeAudioSession(
 	const entry = ownSession(userId, id);
 	if (!Number.isInteger(chunks) || chunks < 1 || chunks > MAX_CHUNKS)
 		fail(400, `chunks must be the number of chunks sent, 1 to ${MAX_CHUNKS}`);
+	// a chunk still being written (a retry of one the client gave up on) would be joined half
+	// way, or left behind: wait a little for it
+	for (let i = 0; entry.writing.size > 0 && i < 50; i++)
+		await new Promise((resolve) => setTimeout(resolve, 100));
+	if (entries.get(id) !== entry || entry.status !== 'receiving')
+		fail(409, 'This upload is already complete');
+	if (entry.writing.size > 0) fail(409, 'Chunks are still being uploaded, try again');
 	for (let n = 0; n < chunks; n++) if (!entry.chunks.has(n)) fail(400, `Chunk ${n} is missing`);
 	checkProcessingSlots(userId);
 	// from here on no chunk can be added

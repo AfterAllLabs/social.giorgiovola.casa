@@ -25,8 +25,38 @@ export const IMAGE_TYPES: Record<string, string> = {
 const ascii = (buf: Buffer, start: number, end: number) =>
 	buf.subarray(start, end).toString('latin1');
 
-const SVG_RE =
-	/^\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/i;
+/**
+ * Whether the text starts like an SVG document: an optional XML declaration, comments, an optional
+ * DOCTYPE, then `<svg`. Scanned by hand: the regex it replaces backtracked exponentially on a run
+ * of empty comments.
+ */
+function looksLikeSvg(text: string) {
+	let i = 0;
+	const skipSpace = () => {
+		while (i < text.length && /\s/.test(text[i])) i++;
+	};
+	skipSpace();
+	if (text.startsWith('<?xml', i)) {
+		const end = text.indexOf('?>', i);
+		if (end === -1 || text.slice(i, end).includes('>')) return false;
+		i = end + 2;
+	}
+	let doctype = false;
+	for (;;) {
+		skipSpace();
+		if (text.startsWith('<!--', i)) {
+			const end = text.indexOf('-->', i + 4);
+			if (end === -1) return false;
+			i = end + 3;
+		} else if (!doctype && text.slice(i, i + 9).toLowerCase() === '<!doctype') {
+			const end = text.indexOf('>', i);
+			if (end === -1) return false;
+			i = end + 1;
+			doctype = true;
+		} else break;
+	}
+	return /^<svg[\s>]/i.test(text.slice(i, i + 5));
+}
 
 /**
  * Detects the image type from the file's magic bytes (one of the keys of IMAGE_TYPES);
@@ -68,7 +98,7 @@ export function sniffImage(buf: Buffer): string | null {
 		.subarray(0, 4096)
 		.toString('utf8')
 		.replace(/^\uFEFF/, '');
-	if (SVG_RE.test(text)) return 'svg';
+	if (looksLikeSvg(text)) return 'svg';
 	return null;
 }
 
@@ -83,7 +113,10 @@ const MEDIA_TYPES: Record<string, string> = { m4a: 'audio/mp4' };
  */
 export function uploadType(file: string): string | null {
 	const ext = FILE_RE.exec(file)?.[1];
-	return ext ? IMAGE_TYPES[ext] ?? MEDIA_TYPES[ext] ?? null : null;
+	if (!ext) return null;
+	// own keys only: `<uuid>.constructor` would find Object.prototype's
+	if (Object.hasOwn(IMAGE_TYPES, ext)) return IMAGE_TYPES[ext];
+	return Object.hasOwn(MEDIA_TYPES, ext) ? MEDIA_TYPES[ext] : null;
 }
 
 // decoding a huge (or decompression-bomb) image would eat the server's memory
@@ -121,7 +154,15 @@ function declaredTooLarge(buf: Buffer, ext: 'bmp' | 'ico'): boolean {
 		if (buf.length >= offset + 24 && buf.readUInt32BE(offset) === 0x89504e47) {
 			width = buf.readUInt32BE(offset + 16);
 			height = buf.readUInt32BE(offset + 20);
-		}
+		} else if (buf.length >= offset + 12) {
+			// an embedded DIB: skia sizes the bitmap from its header, not the directory entry. The
+			// height counts the XOR and AND masks together, twice the image's
+			const core = buf.readUInt32LE(offset) === 12;
+			const dibWidth = core ? buf.readUInt16LE(offset + 4) : Math.abs(buf.readInt32LE(offset + 4));
+			const rows = core ? buf.readUInt16LE(offset + 6) : Math.abs(buf.readInt32LE(offset + 8));
+			width = Math.max(width, dibWidth);
+			height = Math.max(height, Math.ceil(rows / 2));
+		} else return true;
 		if (tooLarge(width, height)) return true;
 	}
 	return false;

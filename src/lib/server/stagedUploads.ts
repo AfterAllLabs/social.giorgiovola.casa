@@ -29,6 +29,10 @@ export const STAGING_DIR = path.join(
 	`social-staged-${crypto.createHash('sha256').update(process.cwd()).digest('hex').slice(0, 12)}`
 );
 const TTL_MS = 24 * 60 * 60 * 1000;
+// images waiting to be posted, per profile and on the whole server: the upload rate limit alone
+// would let one account fill the disk over the TTL
+const MAX_PER_USER = 100;
+const MAX_TOTAL = 20_000;
 
 type Staged = { userId: number; expires: number };
 const staged = new Map<string, Staged>();
@@ -71,9 +75,19 @@ export async function stageImage(userId: number, file: File): Promise<string | R
 		throw e;
 	}
 	await stagingReady;
+	let mine = 0;
+	for (const entry of staged.values()) if (entry.userId === userId) mine++;
+	if (mine >= MAX_PER_USER || staged.size >= MAX_TOTAL)
+		return new Response('Too many images waiting to be posted, remove some first', { status: 429 });
 	const id = crypto.randomUUID();
-	await fs.promises.writeFile(fileOf(id), webp);
+	// held before it is written, so parallel uploads count against the limits
 	staged.set(id, { userId, expires: Date.now() + TTL_MS });
+	try {
+		await fs.promises.writeFile(fileOf(id), webp);
+	} catch (e) {
+		await drop(id);
+		throw e;
+	}
 	return id;
 }
 

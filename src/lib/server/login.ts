@@ -25,6 +25,8 @@ const MAX_FAILS_PER_IP = 30;
 // wrong current passwords across all of an account's sessions
 const MAX_FAILS_ACCOUNT_WIDE = 50;
 const GENERIC_ERROR = 'Wrong username or password.';
+// above any login or password that exists (passwords had no maximum before LIMITS.passwordMax)
+const MAX_CREDENTIAL = 1024;
 
 /** Checks a username (or email) and password. Returns the account id, or throws the error. */
 export async function passwordLogin(
@@ -33,6 +35,9 @@ export async function passwordLogin(
 	getClientAddress: () => string
 ) {
 	if (!rawLogin || !password) fail(400, 'Please fill out all fields.');
+	// refused before any lookup, hashing or rate limit key is made of them
+	if (rawLogin.length > MAX_CREDENTIAL || password.length > MAX_CREDENTIAL)
+		fail(401, GENERIC_ERROR);
 	const login = rawLogin.trim().toLowerCase();
 	const accountKey = `login:account:${login}`;
 	const ip = clientIp(getClientAddress);
@@ -86,6 +91,8 @@ export async function passwordLogin(
 // wrong invite codes allowed per IP, and across everyone (covers the no-ADDRESS_HEADER case)
 const MAX_SIGNUP_FAILS_PER_IP = 10;
 const MAX_SIGNUP_FAILS_GLOBAL = 50;
+// sign ups with a valid code but a username or email already in use, per code
+const MAX_TAKEN_PER_CODE = 10;
 const INVALID_INVITE = 'This invite code is not valid: it may have been used, revoked or expired.';
 
 /** Counts a wrong invite code, or throws a 429 once there were too many. */
@@ -160,6 +167,14 @@ export async function registerAccount(
 		if (taken.some((u) => u.email?.toLowerCase() === email.toLowerCase()))
 			errors.push('Email already in use.');
 		if (taken.some((u) => u.username === username)) errors.push('Username already in use.');
+		// a working code would otherwise let anyone test emails for an account, without limit:
+		// these count like wrong codes, and against the code itself
+		if (taken.length > 0) {
+			const codeKey = `signup:taken:${inviteCode.trim().toLowerCase().slice(0, 64)}`;
+			if (isLimited(codeKey, MAX_TAKEN_PER_CODE)) fail(429, 'Too many attempts, try again later.');
+			hit(codeKey, WINDOW_MS);
+			failed();
+		}
 	}
 	if (errors.length > 0) fail(400, errors.join(' '));
 
@@ -290,6 +305,7 @@ export async function checkCurrentPassword(
 	sessionKey: string | null
 ) {
 	if (!current) fail(400, 'current_password is required for this change');
+	if (current.length > MAX_CREDENTIAL) fail(403, 'The current password is wrong.');
 	const sessionLimit = `password:${accountId}:${sessionKey ?? ''}`;
 	const accountLimit = `password:${accountId}`;
 	if (

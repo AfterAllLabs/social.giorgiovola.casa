@@ -201,6 +201,9 @@ export async function uploadResponse(
 	route: 'uploads' | 'dm-uploads'
 ): Promise<Response> {
 	if (!uploadType(file)) return notFound();
+	// only message files are under /dm-uploads/: a bad token is refused before looking, so its
+	// answer can't tell whether the file exists
+	if (route === 'dm-uploads' && locals.invalidToken) return tokenError(locals) ?? notFound();
 	const access = await messageMediaAccess(locals, file);
 	if (access === 'public')
 		return route === 'uploads' ? serveUpload(file, 'public', request) : notFound();
