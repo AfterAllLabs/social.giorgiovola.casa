@@ -74,6 +74,12 @@ export const revokeAllSessions = (accountId: number) =>
 const removeExpired = () =>
 	deleteSessions(and(isNotNull(sessions.expires_at), lt(sessions.expires_at, sql`NOW()`)));
 
+// and hourly: deleting one also ends its open streams and push subscriptions, which nothing
+// else would until someone signs in
+setInterval(() => {
+	removeExpired().catch((e) => console.error('sessions: removing expired failed', e));
+}, 60 * 60_000).unref?.();
+
 const shortAgent = (userAgent: string | null | undefined) => userAgent?.slice(0, 200) || null;
 
 /** Signs `userId` in on top of the accounts already signed in, and makes it the active one. */
@@ -220,6 +226,8 @@ export async function activateSession(
 	actingId: number | null
 ) {
 	await db.update(sessions).set({ acting_id: actingId }).where(eq(sessions.token, session.key));
+	// streams opened with the session are still bound to the profile it acted as
+	closeSessionStreams([session.key]);
 	setSessionCookies(cookies, [
 		session.token,
 		...signedIn.map((s) => s.token).filter((t) => t !== session.token)

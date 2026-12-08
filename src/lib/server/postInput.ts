@@ -14,7 +14,7 @@ import {
 	sniffImage,
 	toWebp
 } from './images.js';
-import { actionsLimited, canDeletePostOf, logAction } from './moderation.js';
+import { actionsLimited, assertStillAllowed, canDeletePostOf, logAction } from './moderation.js';
 import { resolveReportsOfPost } from './reports.js';
 import { checkStaged, claimStaged, parseStagedIds } from './stagedUploads.js';
 import { broadcast, publishNotifications, publishToProfile } from './realtime.js';
@@ -131,7 +131,11 @@ export async function submitPost(
 			user.id,
 			audioId,
 			'uploads',
-			(audio) => createPost(user, { content, reply_to, quote_of, audio }),
+			async (audio, deferred) => {
+				// posted later: the author may have been muted or banned meanwhile
+				if (deferred) await assertStillAllowed(user.id);
+				return createPost(user, { content, reply_to, quote_of, audio });
+			},
 			(post) => ({ type: 'post', id: post.id }),
 			(event, data) => publishToProfile(user.id, event, data)
 		);

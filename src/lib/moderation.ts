@@ -81,6 +81,8 @@ export type Report = {
 	account: { username: string; role: Role; banned: boolean; muted: boolean };
 	related_open: number;
 	can_moderate: boolean;
+	/** may resolve, dismiss or reopen it */
+	can_review: boolean;
 };
 
 export type Profile = { username: string; name: string; avatar: string | null };

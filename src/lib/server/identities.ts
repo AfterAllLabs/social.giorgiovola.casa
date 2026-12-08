@@ -2,7 +2,7 @@ import { and, asc, count, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { db, identity_members, sessions, users } from './db/index.js';
 import { fail, rateLimit } from './api.js';
-import { closeSessionStreams } from './realtime.js';
+import { closeProfileStreams, closeSessionStreams } from './realtime.js';
 import { MAX_MEMBERS, removeAvatarFiles } from './accounts.js';
 import { effectiveLimit, identityLimitOf } from './identityLimit.js';
 import { imagesOfMessagesOf, imagesOfPostTrees, removeUploads } from './images.js';
@@ -144,7 +144,9 @@ export async function deleteIdentity(accountId: number, username: string) {
 	await db.delete(users).where(eq(users.id, identity.id));
 	await removeAvatarFiles(identity.id);
 	await removeUploads(images);
-	// sessions acting as it fall back to the account (acting_id is ON DELETE SET NULL)
+	// sessions acting as it fall back to the account (acting_id is ON DELETE SET NULL); streams
+	// are only authenticated when they open, so the ones still running as it are ended
+	closeProfileStreams([identity.id]);
 }
 
 // sharing looks accounts up by username, so it shouldn't be usable to probe for them quickly
@@ -202,8 +204,10 @@ async function removeMember(identityId: number, accountId: number) {
 		.set({ acting_id: null })
 		.where(and(eq(sessions.user_id, accountId), eq(sessions.acting_id, identityId)))
 		.returning({ token: sessions.token });
-	// streams are only authenticated when they open: end the ones still running as the identity
+	// streams are only authenticated when they open: end the ones still running as the identity,
+	// including those acting through X-Act-As or opened before a cookie session switched away
 	closeSessionStreams(reset.map((r) => r.token));
+	closeProfileStreams([identityId], accountId);
 	return removed.length > 0;
 }
 

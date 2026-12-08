@@ -194,6 +194,26 @@ export function closeSessionStreams(keys: Iterable<string>) {
 		if (client.sessionKey !== null && set.has(client.sessionKey)) client.close();
 }
 
+/**
+ * Ends the streams running as one of `profileIds`, opened by an account other than the profile
+ * (an identity used by its owner or a member), or only by `accountId` when given. A stream acting
+ * through `X-Act-As`, or a cookie session that switched profiles since, isn't found by its
+ * session's acting_id: this matches what each stream was opened as.
+ */
+export function closeProfileStreams(profileIds: Iterable<number>, accountId?: number) {
+	const ids = new Set(profileIds);
+	if (ids.size === 0) return;
+	for (const client of [...clients])
+		if (
+			client.userId !== null &&
+			ids.has(client.userId) &&
+			client.accountId !== null &&
+			client.accountId !== client.userId &&
+			(accountId === undefined || client.accountId === accountId)
+		)
+			client.close();
+}
+
 type BotClient = {
 	botId: number;
 	/** matches a mention of the bot, like MENTION_RE (#lib/mentions.ts), in any case */
@@ -321,8 +341,10 @@ export async function pushUnread(userIds: Iterable<number | null>) {
 		const rows = (await db.execute(sql`
 			SELECT id AS profile_id, COALESCE(owner_id, id) AS account_id FROM users
 			WHERE id IN ${[...targets]} AND NOT bot
-			UNION SELECT identity_id, account_id FROM identity_members
-			WHERE identity_id IN ${[...targets]}
+			UNION SELECT m.identity_id, m.account_id FROM identity_members m
+			JOIN users i ON i.id = m.identity_id
+			JOIN users o ON o.id = i.owner_id
+			WHERE m.identity_id IN ${[...targets]} AND o.banned_at IS NULL
 		`)) as unknown as { profile_id: number; account_id: number }[];
 		for (const r of rows)
 			if (accountsWatching.has(r.account_id))
@@ -507,7 +529,7 @@ export async function publishGroupMessage(
 		// like for direct messages, a bot doesn't hear back what it sent
 		sendToBots(others, 'group_message', message);
 		for (const id of others) await pushUnreadMessages(id);
-		await sendGroupMessagePush(others, message, groupName);
+		await sendGroupMessagePush(senderId, others, message, groupName);
 	} catch (e) {
 		console.error('realtime: publishGroupMessage failed', e);
 	}

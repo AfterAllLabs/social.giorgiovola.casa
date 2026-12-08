@@ -18,6 +18,7 @@ import type { ChatMessage, GroupMessage, NotificationType } from '#lib/types.js'
 import { mentions } from '#lib/mentions.js';
 import { audioPreview, songLabel } from '#lib/mediaPreview.js';
 import { fcmConfigured, sendFcm } from './fcm.js';
+import { blockedAmong } from './groups.js';
 
 /**
  * Push notifications: web push to the browsers subscribed by the recipient's account(s), and FCM
@@ -83,6 +84,7 @@ export function isPushEndpoint(value: unknown): value is string {
 			url.protocol === 'https:' &&
 			!url.port &&
 			!url.username &&
+			!url.password &&
 			PUSH_HOSTS.some((h) => url.hostname === h || url.hostname.endsWith(`.${h}`))
 		);
 	} catch {
@@ -168,10 +170,15 @@ type Tally = { sent: number; transient: number };
  */
 async function deliver(profileId: number, payload: Payload): Promise<Outcome> {
 	// bots notify nobody: their owner would get a push for everything the bot receives
+	// members of an identity can't use it while its owner is banned, and an expired session's
+	// device isn't signed in any more (they are only deleted now and then)
 	const sessionsOfProfile = sql`${sessions.user_id} IN (
 		SELECT COALESCE(owner_id, id) FROM users WHERE id = ${profileId} AND NOT bot
-		UNION SELECT account_id FROM identity_members WHERE identity_id = ${profileId}
-	)`;
+		UNION SELECT m.account_id FROM identity_members m
+		JOIN users i ON i.id = m.identity_id
+		JOIN users o ON o.id = i.owner_id
+		WHERE m.identity_id = ${profileId} AND o.banned_at IS NULL
+	) AND (${sessions.expires_at} IS NULL OR ${sessions.expires_at} > NOW())`;
 	const tallies = await Promise.all([
 		deliverWeb(sessionsOfProfile, payload),
 		deliverApp(profileId, sessionsOfProfile, payload)
@@ -317,11 +324,16 @@ export async function sendMessagePush(
  * only hears about the messages that mention them.
  */
 export async function sendGroupMessagePush(
+	senderId: number,
 	recipientIds: number[],
 	message: GroupMessage,
 	groupName: string
 ) {
 	try {
+		// blocked pairs can share a group, but a block still keeps the sender off the other's
+		// phone (a mention would get past a muted group too)
+		const blocked = await blockedAmong(senderId, recipientIds);
+		recipientIds = recipientIds.filter((id) => !blocked.has(id));
 		if (recipientIds.length === 0) return;
 		const recipients = await db
 			.select({

@@ -5,6 +5,7 @@ import { fail, rateLimit } from './api.js';
 import {
 	actionsLimited,
 	canModerate,
+	canReview,
 	findTarget,
 	findTargetById,
 	isStaff,
@@ -227,7 +228,8 @@ export async function listReports(
 			banned: a.banned_at !== null,
 			muted: a.muted_at !== null
 		},
-		can_moderate: canModerate(locals, { id: a.id, role: a.role })
+		can_moderate: canModerate(locals, { id: a.id, role: a.role }),
+		can_review: canReview(locals, { id: a.id, role: a.role })
 	}));
 }
 
@@ -262,6 +264,10 @@ export async function setReportStatus(
 		.from(reports)
 		.where(eq(reports.id, id));
 	if (!report) fail(404, 'Report not found');
+	// a reported mod could otherwise clear the reports against themselves, or against an admin
+	const account = await findTargetById((await accountIdOf(report.target_id)) ?? report.target_id);
+	if (!account || !canReview(locals, account))
+		fail(403, "You can't change reports against this account");
 
 	const scope = related
 		? or(eq(reports.id, id), and(sameSubject(report), eq(reports.status, 'open')))
@@ -277,7 +283,6 @@ export async function setReportStatus(
 		.returning({ id: reports.id });
 
 	if (changed.length > 0) {
-		const account = await findTargetById((await accountIdOf(report.target_id)) ?? report.target_id);
 		const [actor] = await db
 			.select({ id: users.id, username: users.username })
 			.from(users)
