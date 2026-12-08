@@ -5,6 +5,7 @@
 	import Post from '#lib/components/Post.svelte';
 	import { user } from '#lib/store.js';
 	import { api, messageOf } from '#lib/api.js';
+	import { forgetOffline } from '#lib/offline.svelte.js';
 	import Avatar from '#lib/components/Avatar.svelte';
 	import ModerationControls from '#lib/components/ModerationControls.svelte';
 	import { getAvatar, websiteLabel } from '#lib/utils.js';
@@ -135,6 +136,8 @@
 		} catch {
 			// signed out already
 		}
+		// nothing read here stays on the device, like /logout
+		await forgetOffline();
 		// the realtime stream and the whole page belong to the account that was signed in
 		location.href = '/';
 	}

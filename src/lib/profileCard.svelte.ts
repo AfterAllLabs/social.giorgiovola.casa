@@ -25,6 +25,13 @@ function fetchCard(username: string) {
 	return card;
 }
 
+/** Forgets every card: they say whether the profile in use follows them (switchTo). */
+export function clearCards() {
+	cache.clear();
+	hoverCard.anchor = null;
+	hoverCard.data = null;
+}
+
 /** Replaces the cached card, after following from it. */
 export function setCard(card: ProfileCard) {
 	cache.set(card.username, { at: Date.now(), card: Promise.resolve(card) });
