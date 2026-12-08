@@ -130,7 +130,9 @@ const UPLOAD_TYPES: Record<string, string> = {
 	avif: 'image/avif',
 	bmp: 'image/bmp',
 	ico: 'image/x-icon',
-	svg: 'image/svg+xml'
+	svg: 'image/svg+xml',
+	// voice notes (src/lib/server/images.ts MEDIA_TYPES)
+	m4a: 'audio/mp4'
 };
 const UPLOAD_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.([a-z]+)$/;
 const uploadType = (file: string) => {
@@ -236,9 +238,18 @@ async function readReferences(): Promise<References> {
 	for (const row of await sql<{ path: string }[]>`SELECT unnest(images) AS path FROM posts`) {
 		add(refs.posts, uploadFile(row.path));
 	}
+	// voice notes are uploads too: left out, --delete-orphans would delete every one of them
+	const postAudio = await sql<{ path: string }[]>`
+		SELECT audio->>'url' AS path FROM posts WHERE audio IS NOT NULL
+	`;
+	for (const row of postAudio) add(refs.posts, uploadFile(row.path));
 	for (const table of ['messages', 'group_messages'] as const) {
 		const rows = await sql<{ path: string }[]>`SELECT unnest(images) AS path FROM ${sql(table)}`;
 		for (const row of rows) add(refs.messages, uploadFile(row.path));
+		const audio = await sql<{ path: string }[]>`
+			SELECT audio->>'url' AS path FROM ${sql(table)} WHERE audio IS NOT NULL
+		`;
+		for (const row of audio) add(refs.messages, uploadFile(row.path));
 		const [{ count }] = await sql<{ count: number }[]>`
 			SELECT COUNT(*)::int AS count FROM ${sql(table)}
 			WHERE EXISTS (SELECT 1 FROM unnest(images) AS p WHERE p LIKE '/uploads/%')

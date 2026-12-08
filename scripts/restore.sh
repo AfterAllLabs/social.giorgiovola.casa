@@ -30,7 +30,16 @@ RESTORE_REMOTE=${RESTORE_REMOTE:-r2restore}
 : "${RESTIC_REPOSITORY:?set RESTIC_REPOSITORY (in $CONFIG or the environment)}"
 export RESTIC_REPOSITORY
 
-compose() { docker compose --project-directory "$COMPOSE_DIR" "$@"; }
+# --profile green: web-green (the second colour of scripts/deploy.sh) is only seen with it
+compose() { docker compose --project-directory "$COMPOSE_DIR" --profile green "$@"; }
+# the colour serving traffic, as scripts/deploy.sh records it in .env: web (blue) or web-green
+live_service() {
+	local color=
+	if [[ -f $COMPOSE_DIR/.env ]]; then
+		color=$(sed -n 's/^SOCIAL_COLOR=//p' "$COMPOSE_DIR/.env" | tail -n 1 | tr -d "\"'")
+	fi
+	if [[ $color == green ]]; then echo web-green; else echo web; fi
+}
 
 project=$(compose config | sed -n 's/^name: *//p')
 # prints the mountpoint of a volume of the project, or nothing when it doesn't exist
@@ -123,7 +132,8 @@ else
 fi
 
 echo "stopping the app"
-compose stop web
+# both colours: whichever is live must not write to the database or volumes being replaced
+compose stop web web-green
 compose up -d db
 until compose exec -T db pg_isready -U postgres -q; do sleep 1; done
 
@@ -152,5 +162,6 @@ else
 fi
 
 echo "starting the app"
-compose up -d
+# only the live colour: caddy points at it, and a plain `up -d` would start blue
+compose up -d db "$(live_service)"
 echo "done"
