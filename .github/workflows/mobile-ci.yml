@@ -60,6 +60,8 @@ jobs:
       - run: bunx expo prebuild --platform ${{ matrix.platform }} --clean --no-install
         env:
           CI: 1
+          # what mobile-testflight.yml sets, so plugins/ios-release-signing.js runs too
+          SGC_IOS_PROFILE_UUID: 00000000-0000-0000-0000-000000000000
       # release builds fail in xcode without it (plugins/disable-script-sandboxing.js)
       - name: Check the xcode project
         if: matrix.platform == 'ios'
@@ -69,3 +71,5 @@ jobs:
             && { echo "::error::user script sandboxing is on in $pbx"; exit 1; }
           grep -q 'ENABLE_USER_SCRIPT_SANDBOXING = NO' "$pbx" \
             || { echo "::error::disable-script-sandboxing plugin had no effect"; exit 1; }
+          grep -q 'PROVISIONING_PROFILE_SPECIFIER = "00000000-0000-0000-0000-000000000000"' "$pbx" \
+            || { echo "::error::ios-release-signing plugin had no effect"; exit 1; }

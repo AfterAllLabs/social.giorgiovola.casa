@@ -10,7 +10,8 @@
 			"supportsTablet": true,
 			"bundleIdentifier": "casa.giorgiovola.social",
 			"infoPlist": {
-				"CFBundleDisplayName": "SGC"
+				"CFBundleDisplayName": "SGC",
+				"ITSAppUsesNonExemptEncryption": false
 			},
 			"appleTeamId": "A7DPA4RJ43",
 			"associatedDomains": [
@@ -91,6 +92,7 @@
 			],
 			"./plugins/disable-script-sandboxing",
 			"./plugins/android-release-signing",
+			"./plugins/ios-release-signing",
 			["./plugins/android-launcher-label", "SGC"],
 			"expo-status-bar",
 			[
