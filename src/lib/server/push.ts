@@ -18,11 +18,13 @@ import type { ChatMessage, GroupMessage, NotificationType } from '#lib/types.js'
 import { mentions } from '#lib/mentions.js';
 import { audioPreview, songLabel } from '#lib/mediaPreview.js';
 import { fcmConfigured, sendFcm } from './fcm.js';
+import { APNS_TOKEN, apnsConfigured, sendApns } from './apns.js';
 import { blockedAmong } from './groups.js';
 
 /**
- * Push notifications: web push to the browsers subscribed by the recipient's account(s), and FCM
- * to the phones of the Android app they are signed in on.
+ * Push notifications: web push to the browsers subscribed by the recipient's account(s), FCM to
+ * the phones of the Android app and APNs to the iPhones and iPads of the iOS app they are signed
+ * in on.
  */
 
 type Vapid = { publicKey: string; privateKey: string };
@@ -240,13 +242,17 @@ async function deliverApp(
 	payload: Payload
 ): Promise<Tally> {
 	const tally: Tally = { sent: 0, transient: 0 };
-	if (!fcmConfigured()) return tally;
+	const platforms = [
+		...(fcmConfigured() ? (['android'] as const) : []),
+		...(apnsConfigured() ? (['ios'] as const) : [])
+	];
+	if (platforms.length === 0) return tally;
 	// one per phone, even when several of its accounts can use the profile
 	const devices = await db
-		.selectDistinct({ token: push_devices.token })
+		.selectDistinct({ platform: push_devices.platform, token: push_devices.token })
 		.from(push_devices)
 		.innerJoin(sessions, eq(sessions.token, push_devices.session_token))
-		.where(and(eq(push_devices.platform, 'android'), sessionsOfProfile));
+		.where(and(inArray(push_devices.platform, platforms), sessionsOfProfile));
 	if (devices.length === 0) return tally;
 	// the app switches to the profile the notification is for before opening it
 	const [profile] = await db
@@ -258,16 +264,18 @@ async function deliverApp(
 			? 'messages'
 			: 'activity';
 	await Promise.all(
-		devices.map(async ({ token }) => {
+		devices.map(async ({ platform, token }) => {
 			try {
-				const result = await sendFcm(token, { ...payload, channel, profile: profile?.username });
+				const message = { ...payload, channel, profile: profile?.username } as const;
+				const result =
+					platform === 'ios' ? await sendApns(token, message) : await sendFcm(token, message);
 				if (result === 'sent') tally.sent++;
 				else if (result === 'retry') tally.transient++;
 				else if (result === 'gone')
 					await db.delete(push_devices).where(eq(push_devices.token, token));
 			} catch (e) {
 				// a network error, or no access token
-				console.error('push: fcm send failed', e);
+				console.error(`push: ${platform} send failed`, e);
 				tally.transient++;
 			}
 		})
@@ -599,8 +607,9 @@ export const unsubscribePush = (sessionKey: string, endpoint: string) =>
 		);
 
 const MAX_DEVICES_PER_SESSION = 5;
-// FCM registration tokens: letters, digits and - _ : (about 160 characters today)
-const DEVICE_TOKEN = /^[A-Za-z0-9_:.-]{20,4096}$/;
+// FCM registration tokens: letters, digits and - _ : (about 160 characters today); APNs device
+// tokens are hex
+const DEVICE_TOKEN = { android: /^[A-Za-z0-9_:.-]{20,4096}$/, ios: APNS_TOKEN };
 
 /**
  * Registers a phone of the mobile app for the session or token in use (`sessionKey`), so logging
@@ -609,7 +618,11 @@ const DEVICE_TOKEN = /^[A-Za-z0-9_:.-]{20,4096}$/;
 export async function registerPushDevice(sessionKey: string, body: Record<string, unknown>) {
 	const platform = body.platform;
 	const token = body.token;
-	if (platform !== 'android' || typeof token !== 'string' || !DEVICE_TOKEN.test(token))
+	if (
+		(platform !== 'android' && platform !== 'ios') ||
+		typeof token !== 'string' ||
+		!DEVICE_TOKEN[platform].test(token)
+	)
 		return false;
 	await db.transaction(async (tx) => {
 		await tx

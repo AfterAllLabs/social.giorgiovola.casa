@@ -657,16 +657,16 @@ export const push_subscriptions = pgTable(
 	]
 );
 
-// A phone of the mobile app, registered with its push service token (FCM on Android). Like a
-// browser subscription it hangs off the session or token that registered it, so logging out of
-// the app stops the notifications for that account on that phone.
+// A phone of the mobile app, registered with its push service token (FCM on Android, APNs on
+// iOS). Like a browser subscription it hangs off the session or token that registered it, so
+// logging out of the app stops the notifications for that account on that phone.
 export const push_devices = pgTable(
 	'push_devices',
 	{
 		session_token: text('session_token')
 			.notNull()
 			.references(() => sessions.token, { onDelete: 'cascade' }),
-		platform: text('platform', { enum: ['android'] }).notNull(),
+		platform: text('platform', { enum: ['android', 'ios'] }).notNull(),
 		token: text('token').notNull(),
 		created_at: timestamptz('created_at').notNull().defaultNow()
 	},

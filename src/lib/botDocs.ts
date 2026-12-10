@@ -761,7 +761,7 @@ export const v1Groups: V1Group[] = [
 				path: '/api/v1/push/devices',
 				auth: 'account',
 				summary:
-					'register `{ platform: "android", token }` / remove `{ token }` a phone of the mobile app (FCM)'
+					'register `{ platform: "android" | "ios", token }` / remove `{ token }` a phone of the mobile app (FCM, APNs)'
 			}
 		]
 	},

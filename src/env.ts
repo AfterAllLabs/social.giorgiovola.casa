@@ -97,6 +97,20 @@ export const variables = defineEnvVars({
 			return value;
 		}
 	},
+	// the App Store Connect key (.p8, an APNs or team key with push) that sends push notifications
+	// to the iOS app (src/lib/server/apns.ts), and its Key ID. The team and bundle id are the first
+	// of APPLE_APP_IDS. Either empty: the iOS app gets no push
+	APNS_KEY: {
+		schema: (input: string | undefined) => {
+			// one line in .env files and secrets: \n stands for the line breaks
+			const value = (input ?? '').trim().replace(/\\n/g, '\n');
+			if (!value) return '';
+			if (!/-----BEGIN PRIVATE KEY-----[\s\S]+-----END PRIVATE KEY-----/.test(value))
+				throw new Error('APNS_KEY must be the contents of an AuthKey_<id>.p8 file');
+			return value;
+		}
+	},
+	APNS_KEY_ID: { schema: (input: string | undefined) => (input ?? '').trim() },
 	// the bucket for avatars and images, the local disk when empty. The schemas can't see each
 	// other, so checkStorageConfig (src/lib/server/storage.ts) refuses an incomplete set at startup
 	S3_BUCKET: { schema: optional },

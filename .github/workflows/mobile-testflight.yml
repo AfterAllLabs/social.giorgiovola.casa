@@ -115,6 +115,17 @@ jobs:
             cp "$RUNNER_TEMP/profile.mobileprovision" "$dir/$uuid.mobileprovision"
           done
           echo "SGC_IOS_PROFILE_UUID=$uuid" >> "$GITHUB_ENV"
+          # push needs the aps-environment entitlement, which only a profile made after turning on
+          # Push Notifications for the App ID has (README: push in the iOS app)
+          entitlement() { /usr/libexec/PlistBuddy -c "Print :Entitlements:$1" "$RUNNER_TEMP/profile.plist" > /dev/null 2>&1; }
+          if entitlement aps-environment; then
+            echo "SGC_IOS_PUSH=1" >> "$GITHUB_ENV"
+          else
+            echo "::warning::the profile has no Push Notifications: this build gets no push (README: push in the iOS app)"
+          fi
+          # passkeys and invite links need Associated Domains in the profile too
+          entitlement com.apple.developer.associated-domains \
+            || echo "::warning::the profile has no Associated Domains: passkeys and invite links won't work"
           echo "TEAM_ID=${app_id%%.*}" >> "$GITHUB_ENV"
           echo "BUNDLE_ID=$bundle_id" >> "$GITHUB_ENV"
           echo "Profile: $(plutil -extract Name raw "$RUNNER_TEMP/profile.plist"), expires $(plutil -extract ExpirationDate raw "$RUNNER_TEMP/profile.plist")"

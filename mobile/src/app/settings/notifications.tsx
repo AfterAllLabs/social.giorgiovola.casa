@@ -8,6 +8,7 @@ import { setInboxAll, useInboxAll } from '@/lib/inboxScope';
 import {
 	channels,
 	importance,
+	ios,
 	Notifications,
 	openNotificationSettings,
 	pushInExpoGo,
@@ -29,6 +30,8 @@ const row = {
 } as const;
 
 /** Push on this phone: on or off for every account here, the permission and Android's channels. */
+const system = ios ? 'iOS' : 'Android';
+
 export default function NotificationSettings() {
 	const { accounts } = useSession();
 	const inboxAll = useInboxAll();
@@ -37,13 +40,14 @@ export default function NotificationSettings() {
 	// whether each channel is on in Android's settings
 	const [channelOn, setChannelOn] = useState<Record<string, boolean>>({});
 
-	// read again on coming back from Android's settings, where all of it can change
+	// read again on coming back from the system's settings, where all of it can change
 	const refresh = useCallback(async () => {
 		if (!Notifications) return;
 		const p = await Notifications.getPermissionsAsync();
 		setPermission(p.granted ? 'granted' : p.canAskAgain ? 'ask' : 'blocked');
 		const next: Record<string, boolean> = {};
-		for (const { id } of channels) {
+		// iOS has no channels
+		for (const { id } of ios ? [] : channels) {
 			const channel = await Notifications.getNotificationChannelAsync(id);
 			next[id] = !channel || channel.importance !== importance.none;
 		}
@@ -90,7 +94,7 @@ export default function NotificationSettings() {
 					<Hint>
 						{pushInExpoGo
 							? 'Push notifications don’t work in Expo Go: use a development build to try them.'
-							: 'Push notifications aren’t available on iPhone and iPad yet.'}{' '}
+							: 'Push notifications aren’t available on this device.'}{' '}
 						Unread counts and new messages still arrive live while the app is open.
 					</Hint>
 				</Section>
@@ -136,19 +140,31 @@ export default function NotificationSettings() {
 				) : null}
 				{on && permission === 'blocked' ? (
 					<Notice>
-						Notifications are turned off for this app in Android’s settings.{'\n'}
+						Notifications are turned off for this app in {system}’s settings.{'\n'}
 						<Txt accent bold size={14} onPress={() => openNotificationSettings()}>
-							Open Android settings
+							Open {system} settings
 						</Txt>
 					</Notice>
 				) : null}
 				{on && permission === 'granted' && unavailable ? (
 					<Notice>
-						This phone couldn’t sign up for push notifications: check the connection, or this build
-						of the app was made without Firebase.
+						{ios
+							? 'This device couldn’t sign up for push notifications: check the connection. The version of the app from AltStore can’t get them, the one from TestFlight can.'
+							: 'This phone couldn’t sign up for push notifications: check the connection, or this build of the app was made without Firebase.'}
 					</Notice>
 				) : null}
-				{working ? <Hint>This phone gets push notifications.</Hint> : null}
+				{working ? (
+					<Hint>{ios ? 'This device' : 'This phone'} gets push notifications.</Hint>
+				) : null}
+				{/* iOS has no categories: sounds, banners and the lock screen are set for the whole app */}
+				{on && permission === 'granted' && ios ? (
+					<Button
+						label="iOS notification settings"
+						size="sm"
+						style={{ alignSelf: 'flex-start' }}
+						onPress={() => openNotificationSettings()}
+					/>
+				) : null}
 				{!on ? (
 					<Hint>
 						Turned off, the server stops sending pushes to this phone. Unread counts and new
@@ -157,7 +173,7 @@ export default function NotificationSettings() {
 				) : null}
 			</Section>
 
-			{on && permission === 'granted' ? (
+			{on && permission === 'granted' && !ios ? (
 				<Section title="Categories">
 					<Hint>Silence one kind of notification, or change its sound, in Android’s settings.</Hint>
 					<View>

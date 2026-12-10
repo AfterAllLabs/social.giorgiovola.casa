@@ -10,8 +10,9 @@ function sessionKey(locals: App.Locals) {
 }
 
 /**
- * Registers a phone of the mobile app for push notifications: `{ platform: "android", token }`,
- * the FCM registration token. Logging out of the session or token stops it.
+ * Registers a phone of the mobile app for push notifications: `{ platform: "android", token }`
+ * with the FCM registration token, or `{ platform: "ios", token }` with the APNs device token in
+ * hex. Logging out of the session or token stops it.
  */
 export const POST: RequestHandler = v1(async ({ locals, request }) => {
 	const key = sessionKey(locals);
