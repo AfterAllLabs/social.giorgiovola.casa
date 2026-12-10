@@ -411,6 +411,30 @@ GitHub Actions builds the Expo app in `mobile/` for sideloading: run **mobile-io
 
 A tag build also lists its `.ipa` in the [AltStore source](https://faq.altstore.io/developers/make-a-source), `mobile/altstore.json`, which the workflow updates and commits to `main`. People [add the source to AltStore](https://social.giorgiovola.casa/altstore) (AltStore Classic) once, and AltStore then offers every newer version. GitHub drops `altstore://` links, so the README links to `/altstore` on the app, which redirects to `altstore://source?url=…`. Edit the names and descriptions in that file; a release only replaces the version and the permissions, which `mobile/altstore-source.js` reads from the `.ipa`, because AltStore refuses to install an app that doesn't match its source. It lists no entitlements, as the `.ipa` is unsigned: a signed build or one with entitlements would need them listed. A fork changes the repository in `expo.extra.updateRepo` (`mobile/app.json`), the texts and URLs in `mobile/altstore.json`, the source URL in `src/lib/altStore.ts` and the links in the README.
 
+### TestFlight
+
+**mobile-testflight** (by hand, or on a `mobile-v*` tag like the other two) builds the iOS app signed for the App Store and uploads it to App Store Connect, where it shows up in TestFlight once Apple has processed it (5–30 minutes). It uses only Xcode, no EAS or fastlane: `plugins/ios-release-signing.js` switches the Release build to manual signing with the certificate and profile from the secrets, and `xcodebuild -exportArchive` uploads it with an App Store Connect API key. Its version is the tag's (or `app.json`'s when run by hand), its build number the workflow's run number and attempt (`42.1`), so every upload gets a new one.
+
+One-time setup, in the [Apple Developer portal](https://developer.apple.com/account/resources) and [App Store Connect](https://appstoreconnect.apple.com):
+
+1. **Identifiers:** register the App ID `casa.giorgiovola.social` (`expo.ios.bundleIdentifier`) with the **Associated Domains** capability (passkeys and app links need it).
+2. **Certificates:** create an **Apple Distribution** (or the older **iOS Distribution**) certificate (Keychain Access → Certificate Assistant → _Request a Certificate From a Certificate Authority_, saved to disk), download it, open it in Keychain Access and export it with its private key as a `.p12` with a password.
+3. **Profiles:** create an **App Store Connect** distribution profile for that App ID and certificate, and download it.
+4. **App Store Connect → Apps:** create the app with that bundle ID (any SKU). Under _TestFlight_, add an internal testing group with the testers; with _Automatic distribution_ on, they get every processed build.
+5. **Users and Access → Integrations → App Store Connect API:** create a team key with the **App Manager** role and download the `.p8` (only once). Note its Key ID and the Issuer ID above the list.
+6. Add the repository secrets:
+
+| secret                            | value                                                           |
+| --------------------------------- | --------------------------------------------------------------- |
+| `IOS_DIST_CERT_P12_BASE64`        | `base64 -i distribution.p12`                                    |
+| `IOS_DIST_CERT_PASSWORD`          | the `.p12`'s password                                           |
+| `IOS_PROVISIONING_PROFILE_BASE64` | `base64 -i profile.mobileprovision`                             |
+| `ASC_KEY_ID`                      | the API key's Key ID                                            |
+| `ASC_ISSUER_ID`                   | the Issuer ID                                                   |
+| `ASC_KEY_P8`                      | the contents of `AuthKey_<id>.p8`, with its `BEGIN`/`END` lines |
+
+The certificate and the profile expire after a year: renew both and replace the three `IOS_*` secrets (a new certificate needs a new profile). `app.json` declares `ITSAppUsesNonExemptEncryption: false` (the app only uses HTTPS), so App Store Connect doesn't ask about export compliance for each build. Uploading the same version again is fine for TestFlight; for an App Store release, tag a new version. Passkeys and app links work in the TestFlight build because the server's `APPLE_APP_IDS` (default `A7DPA4RJ43.casa.giorgiovola.social`) matches its team and bundle ID; a fork with its own team changes both that and `expo.ios.appleTeamId`.
+
 The install page (`/install`) links the AltStore source and both files of the latest release (`/releases/latest/download/…`), so mark only `mobile-v*` releases as _latest_.
 
 The Android app updates itself from those releases: when it starts or comes back to the foreground (at most every 6 hours), it looks for the newest `mobile-v*` release on GitHub (`expo.extra.updateRepo` in `mobile/app.json`) with a `SocialGiorgiovolaCasa.apk`, and when that is newer than its own version it offers to download it and opens Android's installer (which asks once to allow installs from the app). The download runs out of the way: a ring around the avatar in the tab bar fills up and the profile menu shows it, and a card asks to install once it is done. _Settings_ shows the installed version and can check for an update right away. A tag build takes its version from the tag (`mobile-v1.2.3` → `1.2.3`, `versionCode` 10203), so tag releases with increasing versions; a build run by hand keeps the version in `app.json` and is offered the latest release. Android only installs an update signed with the same key as the installed app.

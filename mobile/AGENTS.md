@@ -36,9 +36,10 @@ Before committing, run `bun format` and then `bun lint` **from the parent folder
 
 ## Building
 
-The app is not built with EAS (there is no `eas.json`), and isn't in the app stores: it is sideloaded. GitHub Actions builds it, by hand or on a `mobile-v*` tag (`../README.md`, "mobile app builds"):
+The app is not built with EAS (there is no `eas.json`): it is sideloaded, and the iOS app also goes to TestFlight. GitHub Actions builds it, by hand or on a `mobile-v*` tag (`../README.md`, "mobile app builds"):
 
 - `../.github/workflows/mobile-ios.yml`: `expo prebuild`, then `generate-ipa.sh` makes an unsigned `.ipa` that AltStore signs on install. On a tag it also lists it in the AltStore source, `altstore.json`, and commits that to `main` (`altstore-source.js` reads the version and permissions from the `.ipa`). Run `generate-ipa.sh` on a Mac after `bunx expo prebuild --platform ios` to build one locally.
+- `../.github/workflows/mobile-testflight.yml`: `expo prebuild` with `SGC_IOS_PROFILE_UUID` set, which makes `plugins/ios-release-signing.js` sign the Release build manually with the App Store profile and distribution certificate from the secrets, then `xcodebuild archive` and `-exportArchive` with `destination: upload` and an App Store Connect API key (`../README.md`, "TestFlight").
 - `../.github/workflows/mobile-android.yml`: `expo prebuild`, then `./gradlew assembleRelease`, signed through `plugins/android-release-signing.js` with the keystore in the `ANDROID_KEYSTORE_*` secrets (the debug keystore without them). Its SHA-256 fingerprint must be in the server's `ANDROID_APP_FINGERPRINTS` for passkeys and app links.
 
 To build the `.apk` locally, follow `../README.md`, "building the android app locally": JDK 17, and on Windows a short folder plus a long-path-aware ninja, or the native steps fail with `build.ninja still dirty`.

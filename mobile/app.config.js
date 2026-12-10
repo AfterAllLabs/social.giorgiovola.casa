@@ -16,5 +16,9 @@ module.exports = ({ config }) => {
 		config.version = `${major}.${minor}.${patch}`;
 		config.android = { ...config.android, versionCode: major * 10000 + minor * 100 + patch };
 	}
+	// App Store Connect refuses a build number it has already seen for a version, so the TestFlight
+	// workflow numbers its builds (SGC_BUILD_NUMBER, from the run number)
+	if (process.env.SGC_BUILD_NUMBER)
+		config.ios = { ...config.ios, buildNumber: process.env.SGC_BUILD_NUMBER };
 	return config;
 };
