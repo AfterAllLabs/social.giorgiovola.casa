@@ -18,8 +18,8 @@ concurrency:
 
 jobs:
   build:
-    # pinned: expo sdk 58 needs xcode 26.4+, the default on this image
-    runs-on: macos-26
+    # pinned: matches mobile-testflight (Xcode 27 / iOS 27 SDK)
+    runs-on: xcode-27
     timeout-minutes: 60
     defaults:
       run:

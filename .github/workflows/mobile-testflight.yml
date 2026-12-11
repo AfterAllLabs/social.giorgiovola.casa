@@ -20,8 +20,8 @@ concurrency:
 
 jobs:
   build:
-    # pinned: expo sdk 58 needs xcode 26.4+, the default on this image
-    runs-on: macos-26
+    # pinned: App Store Connect requires the iOS 27 SDK (Xcode 27+) from April 2027
+    runs-on: xcode-27
     timeout-minutes: 60
     defaults:
       run:
