@@ -13,6 +13,7 @@ import {
 	openNotificationSettings,
 	pushInExpoGo,
 	pushSupported,
+	refreshPushToken,
 	requestPushPermission,
 	setPushEnabled,
 	usePushState
@@ -31,6 +32,7 @@ const row = {
 
 /** Push on this phone: on or off for every account here, the permission and Android's channels. */
 const system = ios ? 'iOS' : 'Android';
+const device = ios ? 'device' : 'phone';
 
 export default function NotificationSettings() {
 	const { accounts } = useSession();
@@ -45,6 +47,8 @@ export default function NotificationSettings() {
 		if (!Notifications) return;
 		const p = await Notifications.getPermissionsAsync();
 		setPermission(p.granted ? 'granted' : p.canAskAgain ? 'ask' : 'blocked');
+		// permission may just have been turned on in system settings, so fetch the token now
+		if (p.granted) refreshPushToken().catch(() => {});
 		const next: Record<string, boolean> = {};
 		// iOS has no channels
 		for (const { id } of ios ? [] : channels) {
@@ -116,7 +120,7 @@ export default function NotificationSettings() {
 					style={row}
 				>
 					<View style={{ flex: 1 }}>
-						<Txt bold>Push notifications on this phone</Txt>
+						<Txt bold>Push notifications on this {device}</Txt>
 						<Hint>
 							{accounts.length > 1
 								? `For all ${accounts.length} accounts signed in here.`
@@ -153,9 +157,7 @@ export default function NotificationSettings() {
 							: 'This phone couldn’t sign up for push notifications: check the connection, or this build of the app was made without Firebase.'}
 					</Notice>
 				) : null}
-				{working ? (
-					<Hint>{ios ? 'This device' : 'This phone'} gets push notifications.</Hint>
-				) : null}
+				{working ? <Hint>This {device} gets push notifications.</Hint> : null}
 				{/* iOS has no categories: sounds, banners and the lock screen are set for the whole app */}
 				{on && permission === 'granted' && ios ? (
 					<Button
@@ -167,7 +169,7 @@ export default function NotificationSettings() {
 				) : null}
 				{!on ? (
 					<Hint>
-						Turned off, the server stops sending pushes to this phone. Unread counts and new
+						Turned off, the server stops sending pushes to this {device}. Unread counts and new
 						messages still arrive live while the app is open.
 					</Hint>
 				) : null}

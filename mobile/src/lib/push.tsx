@@ -193,6 +193,13 @@ async function deviceToken(ask: boolean): Promise<string | null> {
 	}
 }
 
+/** Fetches the device token once permission is granted (e.g. after returning from system settings). */
+export async function refreshPushToken() {
+	if (!Notifications || state.enabled === false || state.token) return;
+	const token = await deviceToken(false);
+	if (token) setState({ token });
+}
+
 /** Asks for the permission from the settings; whether it is granted now. */
 export async function requestPushPermission() {
 	if (!Notifications) throw new Error('Push isn’t available in this build of the app.');

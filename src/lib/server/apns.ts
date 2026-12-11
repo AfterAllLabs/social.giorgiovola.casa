@@ -12,11 +12,15 @@ import { appleAppIds } from './appLinks.js';
 const app = (() => {
 	const first = appleAppIds()[0];
 	const dot = first?.indexOf('.') ?? -1;
-	return first && dot > 0 ? { team: first.slice(0, dot), topic: first.slice(dot + 1) } : null;
+	return first && dot > 0 && dot < first.length - 1
+		? { team: first.slice(0, dot), topic: first.slice(dot + 1) }
+		: null;
 })();
 
 // validated in src/env.ts
 const key: KeyObject | null = APNS_KEY && APNS_KEY_ID && app ? createPrivateKey(APNS_KEY) : null;
+if (!key && (APNS_KEY || APNS_KEY_ID))
+	console.warn('push: iOS push disabled — APNS_KEY, APNS_KEY_ID and APPLE_APP_IDS must all be set');
 
 export const apnsConfigured = () => key !== null;
 
