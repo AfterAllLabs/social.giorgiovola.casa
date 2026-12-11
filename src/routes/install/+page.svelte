@@ -10,7 +10,7 @@
 
 	// the mobile workflows attach both files to every mobile-v* release (README "mobile app builds"),
 	// and GitHub redirects /releases/latest/download/<file> to the newest one
-	const repo = 'https://github.com/ToastEnergy/social.giorgiovola.casa';
+	const repo = 'https://github.com/afteralllabs/social.giorgiovola.casa';
 	const latest = (file: string) => `${repo}/releases/latest/download/${file}`;
 
 	const guides = [

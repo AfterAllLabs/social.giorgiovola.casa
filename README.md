@@ -180,7 +180,7 @@ If the new version doesn't answer, the job fails with its logs and the live vers
 2. Clone the staging checkout and give it its own `.env`. `COMPOSE_PROJECT_NAME` keeps its containers and volumes apart from production's. Don't copy production's Discord webhook or bucket:
 
    ```
-   sudo -u deploy git clone https://github.com/ToastEnergy/social.giorgiovola.casa.git /opt/social-staging
+   sudo -u deploy git clone https://github.com/afteralllabs/social.giorgiovola.casa.git /opt/social-staging
    ```
 
    ```

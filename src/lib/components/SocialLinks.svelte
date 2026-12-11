@@ -15,7 +15,7 @@
 <a
 	class={link}
 	target="_blank"
-	href="https://github.com/toastenergy/social.giorgiovola.casa/"
+	href="https://github.com/afteralllabs/social.giorgiovola.casa/"
 	title={`GitHub - ${version}`}
 	><svg class={icon} xmlns="http://www.w3.org/2000/svg" height="1.2em" viewBox="0 0 496 512"
 		><!--! Font Awesome Free 6.4.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license (Commercial License) Copyright 2023 Fonticons, Inc. --><path
