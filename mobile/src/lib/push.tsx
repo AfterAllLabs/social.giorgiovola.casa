@@ -13,16 +13,18 @@ import { useSession } from './session';
 import { colors } from './theme';
 
 /**
- * Push notifications (Android only for now): the phone's FCM token is registered with
+ * Push notifications: the phone's device token (FCM on Android, APNs on iOS) is registered with
  * POST /push/devices for every account signed in here, and the server sends the same
  * notifications as to a browser. Logging out deletes the token's session, which stops them.
  * Turning push off in the settings unregisters the phone from every account signed in here.
  */
 
-/** push only works in an Android build: Expo Go has no push since SDK 53 (registering a token
- * listener throws there), and iOS needs a paid Apple developer account */
+/** push only works in a build of the app: Expo Go has no push since SDK 53 (registering a token
+ * listener throws there). On iOS only the TestFlight build can have it (README: push in the iOS
+ * app): the AltStore one gets no token, which the settings show */
 export const pushInExpoGo = isRunningInExpoGo();
-export const pushSupported = Platform.OS === 'android' && !pushInExpoGo;
+export const pushSupported = (Platform.OS === 'android' || Platform.OS === 'ios') && !pushInExpoGo;
+export const ios = Platform.OS === 'ios';
 
 /**
  * expo-notifications, only where push works. Required, not imported: loading it pulls in
@@ -39,9 +41,9 @@ export const importance = { none: 2, default: 5, high: 6 } as const;
 type PushState = {
 	/** the choice in the settings, for the whole phone; null until read from storage */
 	enabled: boolean | null;
-	/** the FCM token, once there is one */
+	/** the FCM or APNs token, once there is one */
 	token: string | null;
-	/** no token could be had: built without Firebase, or offline */
+	/** no token could be had: built without Firebase or the push entitlement, or offline */
 	unavailable: boolean;
 };
 
@@ -89,8 +91,10 @@ export const channels = [
 	}
 ] as const;
 
-/** Android's settings for one channel of the app, or for all its notifications. */
+/** Android's settings for one channel of the app, or for all its notifications; iOS's for the app. */
 export async function openNotificationSettings(channelId?: string) {
+	// iOS has no deep link to the notification settings: the app's page lists them
+	if (ios) return Linking.openSettings();
 	const app = Constants.expoConfig?.android?.package;
 	try {
 		if (!app) throw new Error('no package name');
@@ -107,7 +111,7 @@ export async function openNotificationSettings(channelId?: string) {
 	}
 }
 
-/** what the server puts in each push (the FCM `body` field, see /api.txt) */
+/** what the server puts in each push (the FCM or APNs `body` field, see /api.txt) */
 type PushData = { url?: string; profile?: string };
 
 /** the screens shown as another profile of the account (an `as` route param) */
@@ -157,14 +161,14 @@ Notifications?.setNotificationHandler({
 
 /** Creates the channels, so Android 13+ can ask for the permission and the settings list them. */
 async function createChannels() {
-	if (!Notifications) return;
+	if (!Notifications || ios) return;
 	for (const { id, ...channel } of channels)
 		await Notifications.setNotificationChannelAsync(id, { ...channel, lightColor: colors.accent });
 }
 
 /**
- * The FCM token, after asking for the permission once when `ask`. Null without permission or
- * Firebase. Turning push off still needs the token, to unregister it, but not the permission.
+ * The FCM or APNs token, after asking for the permission once when `ask`. Null without permission,
+ * Firebase or (iOS) the push entitlement. Turning push off still needs the token, to unregister it, but not the permission.
  */
 async function deviceToken(ask: boolean): Promise<string | null> {
 	if (!Notifications) return null;
@@ -181,11 +185,19 @@ async function deviceToken(ask: boolean): Promise<string | null> {
 		setState({ unavailable: !data });
 		return data;
 	} catch (e) {
-		// built without google-services.json (README: push in the mobile app), or offline
+		// built without google-services.json or, on iOS, the aps-environment entitlement (README:
+		// push in the mobile app, push in the iOS app), or offline
 		console.warn('push: no device token', e);
 		setState({ unavailable: true });
 		return null;
 	}
+}
+
+/** Fetches the device token once permission is granted (e.g. after returning from system settings). */
+export async function refreshPushToken() {
+	if (!Notifications || state.enabled === false || state.token) return;
+	const token = await deviceToken(false);
+	if (token) setState({ token });
 }
 
 /** Asks for the permission from the settings; whether it is granted now. */
@@ -249,7 +261,7 @@ export function PushNotifications() {
 				method: enabled ? 'POST' : 'DELETE',
 				server,
 				token: account.token,
-				body: enabled ? { platform: 'android', token } : { token }
+				body: enabled ? { platform: ios ? 'ios' : 'android', token } : { token }
 			}).catch(() => done.delete(key));
 		}
 	}, [token, enabled, server, accounts]);

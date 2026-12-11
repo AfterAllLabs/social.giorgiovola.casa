@@ -20,5 +20,14 @@ module.exports = ({ config }) => {
 	// workflow numbers its builds (SGC_BUILD_NUMBER, from the run number)
 	if (process.env.SGC_BUILD_NUMBER)
 		config.ios = { ...config.ios, buildNumber: process.env.SGC_BUILD_NUMBER };
+	// push on iOS needs the aps-environment entitlement, which only a provisioning profile with Push
+	// Notifications can sign: the TestFlight workflow sets SGC_IOS_PUSH when its profile has it. The
+	// AltStore build stays without, as AltStore signs with an Apple ID that can't use push
+	if (process.env.SGC_IOS_PUSH === '1')
+		config.plugins = config.plugins.map((plugin) =>
+			Array.isArray(plugin) && plugin[0] === 'expo-notifications'
+				? [plugin[0], { ...plugin[1], enableRemoteNotifications: true, mode: 'production' }]
+				: plugin
+		);
 	return config;
 };

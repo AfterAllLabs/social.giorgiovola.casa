@@ -38,6 +38,17 @@ export function passkeysSupported() {
 	}
 }
 
+// the transports the native modules understand: iOS refuses the whole request over one it doesn't
+// know (such as "cable", which older browsers reported), before showing anything
+const TRANSPORTS = new Set(['ble', 'hybrid', 'nfc', 'usb', 'internal', 'smart-card']);
+
+function knownTransports<T extends { transports?: string[] }>(list: T[] | undefined) {
+	return list?.map(({ transports, ...credential }) => {
+		const known = transports?.filter((t) => TRANSPORTS.has(t));
+		return (known?.length ? { ...credential, transports: known } : credential) as T;
+	});
+}
+
 /** Thrown when the person closed the passkey sheet: nothing to report. */
 export class PasskeyCancelled extends Error {}
 
@@ -62,7 +73,10 @@ export async function passkeyLogin(server: string, clientName: string) {
 	});
 	let response;
 	try {
-		response = await load().get(options);
+		response = await load().get({
+			...options,
+			allowCredentials: knownTransports(options.allowCredentials)
+		});
 	} catch (e) {
 		platformError(e);
 	}
@@ -91,7 +105,10 @@ export async function addPasskey(currentPassword: string, name: string) {
 	});
 	let response;
 	try {
-		response = await load().create(options);
+		response = await load().create({
+			...options,
+			excludeCredentials: knownTransports(options.excludeCredentials)
+		});
 	} catch (e) {
 		platformError(e);
 	}
