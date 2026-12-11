@@ -106,7 +106,7 @@
 		],
 		"scheme": "sgc-app",
 		"extra": {
-			"updateRepo": "ToastEnergy/social.giorgiovola.casa"
+			"updateRepo": "afteralllabs/social.giorgiovola.casa"
 		},
 		"backgroundColor": "#0c0b0b"
 	}

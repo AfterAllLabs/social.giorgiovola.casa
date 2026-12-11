@@ -2,16 +2,16 @@
 	"name": "Social Giorgiovola Casa",
 	"subtitle": "shitposting at its finest",
 	"description": "shitposting at its finest",
-	"iconURL": "https://raw.githubusercontent.com/ToastEnergy/social.giorgiovola.casa/main/mobile/assets/icon.png",
+	"iconURL": "https://raw.githubusercontent.com/afteralllabs/social.giorgiovola.casa/main/mobile/assets/icon.png",
 	"website": "https://social.giorgiovola.casa",
 	"tintColor": "#799a74",
 	"apps": [
 		{
 			"name": "SGC",
 			"bundleIdentifier": "casa.giorgiovola.social",
-			"developerName": "ToastEnergy",
+			"developerName": "afteralllabs",
 			"localizedDescription": "shitposting at its finest",
-			"iconURL": "https://raw.githubusercontent.com/ToastEnergy/social.giorgiovola.casa/main/mobile/assets/icon.png",
+			"iconURL": "https://raw.githubusercontent.com/afteralllabs/social.giorgiovola.casa/main/mobile/assets/icon.png",
 			"tintColor": "#799a74",
 			"category": "social",
 			"versions": [
@@ -19,7 +19,7 @@
 					"version": "1.0.17",
 					"buildVersion": "1",
 					"date": "2026-12-07T01:46:48Z",
-					"downloadURL": "https://github.com/ToastEnergy/social.giorgiovola.casa/releases/download/mobile-v1.0.17/SocialGiorgiovolaCasa.ipa",
+					"downloadURL": "https://github.com/afteralllabs/social.giorgiovola.casa/releases/download/mobile-v1.0.17/SocialGiorgiovolaCasa.ipa",
 					"size": 15318616,
 					"minOSVersion": "16.4"
 				}
