@@ -1,5 +1,6 @@
 import { File, UploadType } from 'expo-file-system';
 import type { Page } from './types';
+import { uploadable } from './uploadFormat';
 
 // which instance and token requests use, and the profile the token acts as (what the offline
 // cache files answers under). set by the session (src/lib/session.tsx)
@@ -181,6 +182,8 @@ export async function uploadImage(
 		throw new ApiError(status, message, body);
 	};
 
+	// a format the server can't decode (HEIC from the iOS camera) goes up as a JPEG
+	image = await uploadable(image);
 	if (image.uri.startsWith('file://')) {
 		const file = new File(image.uri);
 		if (!file.exists) throw new ApiError(0, 'The image is no longer on this device.');
@@ -233,6 +236,7 @@ export async function uploadImage(
 
 /** The body of PUT /me/avatar and the like: the raw image. */
 export async function imageBody(image: { uri: string; mimeType?: string | null }) {
+	image = await uploadable(image);
 	const data = await (await fetch(image.uri)).blob();
 	return { data, type: image.mimeType || data.type || 'image/jpeg' };
 }
