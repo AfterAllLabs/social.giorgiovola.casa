@@ -399,21 +399,26 @@ export default function Compose() {
 
 	if (!me) return null;
 	const iconColor = colors.accent;
+	const submitButton = (
+		<Button
+			size="sm"
+			variant="primary"
+			label={editing ? 'Save' : params.reply ? 'Reply' : 'Post'}
+			onPress={submit}
+			disabled={!canSend}
+			loading={busy}
+		/>
+	);
 	return (
 		<KeyboardAvoidingView behavior="padding" style={{ flex: 1 }} keyboardVerticalOffset={90}>
 			<Stack.Screen
 				options={{
 					title,
-					headerRight: () => (
-						<Button
-							size="sm"
-							variant="primary"
-							label={editing ? 'Save' : params.reply ? 'Reply' : 'Post'}
-							onPress={submit}
-							disabled={!canSend}
-							loading={busy}
-						/>
-					)
+					headerRight: () => submitButton,
+					// iOS 26 wraps header items in a glass bubble: hide it, the button has its own look
+					unstable_headerRightItems: () => [
+						{ type: 'custom', hidesSharedBackground: true, element: submitButton }
+					]
 				}}
 			/>
 			<ScrollView
