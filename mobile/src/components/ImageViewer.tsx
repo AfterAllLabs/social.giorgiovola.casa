@@ -16,8 +16,11 @@ import {
 	useTapGesture
 } from 'react-native-gesture-handler';
 import Animated, {
+	cancelAnimation,
+	Easing,
 	useAnimatedStyle,
 	useSharedValue,
+	withSpring,
 	withTiming,
 	type SharedValue
 } from 'react-native-reanimated';
@@ -87,11 +90,29 @@ export function ImageViewer({
 	const pinching = useSharedValue(false);
 	/** what a one finger drag does: 0 not decided, 1 pan the zoomed image, 2 page, 3 dismiss */
 	const mode = useSharedValue(0);
+	const startX = useSharedValue(0);
+	const startY = useSharedValue(0);
+	const startPage = useSharedValue(initial);
+
+	function goTo(next: number) {
+		const target = Math.min(last, Math.max(0, next));
+		if (target === index) return;
+		cancelAnimation(page);
+		active.value = target;
+		scale.value = 1;
+		tx.value = 0;
+		ty.value = 0;
+		setIndex(target);
+		page.value = withTiming(target, { duration: SLIDE_MS, easing: Easing.out(Easing.cubic) });
+	}
 
 	const pinch = usePinchGesture({
 		onActivate: (e) => {
 			'worklet';
 			pinching.value = true;
+			if (mode.value === 2) page.value = withTiming(active.value, { duration: SLIDE_MS });
+			if (mode.value === 3) sy.value = withTiming(0, { duration: SLIDE_MS });
+			mode.value = 1;
 			startScale.value = scale.value;
 			// the image point under the fingers, in unscaled image coordinates
 			anchorX.value = (e.focalX - W / 2 - tx.value) / scale.value;
@@ -117,43 +138,75 @@ export function ImageViewer({
 
 	const pan = usePanGesture({
 		maxPointers: 2,
+		minDistance: 6,
+		onActivate: () => {
+			'worklet';
+			cancelAnimation(page);
+			cancelAnimation(sy);
+			mode.value = 0;
+		},
 		onUpdate: (e) => {
 			'worklet';
 			if (pinching.value) return;
-			// decided on the first move: a pinch may have zoomed in since the finger went down
-			if (mode.value === 0)
-				mode.value =
-					scale.value > 1.01 ? 1 : Math.abs(e.translationX) > Math.abs(e.translationY) ? 2 : 3;
+			// decided once the finger has moved far enough to tell sideways from vertical
+			if (mode.value === 0) {
+				if (scale.value > 1.01) {
+					mode.value = 1;
+				} else {
+					const ax = Math.abs(e.translationX);
+					const ay = Math.abs(e.translationY);
+					if (ax < 6 && ay < 6) return;
+					mode.value = ax >= ay ? 2 : 3;
+					startX.value = e.translationX;
+					startY.value = e.translationY;
+					startPage.value = page.value;
+				}
+			}
 			if (mode.value === 1) {
 				tx.value = clamp(tx.value + e.changeX, maxPan(shownW.value, scale.value, W));
 				ty.value = clamp(ty.value + e.changeY, maxPan(shownH.value, scale.value, H));
 			} else if (mode.value === 2) {
-				let next = active.value - e.translationX / (W + GAP);
+				let next = startPage.value - (e.translationX - startX.value) / (W + GAP);
 				// nothing past the first and last image: it resists
 				if (next < 0) next = next / 3;
 				if (next > last) next = last + (next - last) / 3;
 				page.value = next;
-			} else sy.value = e.translationY;
+			} else {
+				const dy = e.translationY - startY.value;
+				sy.value = dy < 0 ? dy / 4 : dy;
+			}
 		},
 		onDeactivate: (e) => {
 			'worklet';
 			if (mode.value === 2) {
 				const from = active.value;
+				const moved = page.value - from;
 				let to = from;
-				if ((e.velocityX < -500 || e.translationX < -W / 3) && from < last) to = from + 1;
-				else if ((e.velocityX > 500 || e.translationX > W / 3) && from > 0) to = from - 1;
-				page.value = withTiming(to, { duration: SLIDE_MS }, (done) => {
-					if (!done || to === from) return;
+				if (moved > 0.25) to = from + 1;
+				else if (moved < -0.25) to = from - 1;
+				if (!e.canceled && e.velocityX < -400) to = from + 1;
+				else if (!e.canceled && e.velocityX > 400) to = from - 1;
+				to = Math.min(last, Math.max(0, to));
+				if (to !== from) {
 					active.value = to;
 					scale.value = 1;
 					tx.value = 0;
 					ty.value = 0;
 					scheduleOnRN(setIndex, to);
+				}
+				page.value = withSpring(to, {
+					velocity: -e.velocityX / (W + GAP),
+					stiffness: 500,
+					damping: 45,
+					mass: 1,
+					overshootClamping: true
 				});
 			} else if (mode.value === 3) {
-				if (sy.value > DISMISS_DISTANCE || e.velocityY > DISMISS_VELOCITY) {
-					sy.value = withTiming(H, { duration: SLIDE_MS }, () => scheduleOnRN(onClose));
-				} else sy.value = withTiming(0);
+				if (sy.value > DISMISS_DISTANCE || (!e.canceled && e.velocityY > DISMISS_VELOCITY)) {
+					sy.value = withTiming(H, { duration: SLIDE_MS }, (done) => {
+						if (done) scheduleOnRN(onClose);
+					});
+				} else sy.value = withTiming(0, { duration: SLIDE_MS });
 			}
 		},
 		onFinalize: () => {
@@ -182,9 +235,10 @@ export function ImageViewer({
 	});
 	// a tap on an unzoomed image closes it, like before
 	const tap = useTapGesture({
+		maxDistance: 10,
 		onActivate: () => {
 			'worklet';
-			if (scale.value <= 1.01) scheduleOnRN(onClose);
+			if (scale.value <= 1.01 && mode.value === 0) scheduleOnRN(onClose);
 		}
 	});
 	const taps = useExclusiveGestures(doubleTap, tap);
@@ -309,6 +363,47 @@ export function ImageViewer({
 					<X color={colors.foreground} size={28} />
 				</Pressable>
 			</View>
+			{sources.length > 1 ? (
+				<View
+					style={{
+						position: 'absolute',
+						bottom: insets.bottom + 16,
+						left: 0,
+						right: 0,
+						alignItems: 'center'
+					}}
+					pointerEvents="box-none"
+				>
+					<View
+						style={{
+							flexDirection: 'row',
+							alignItems: 'center',
+							gap: 6,
+							paddingHorizontal: 10,
+							paddingVertical: 6,
+							borderRadius: 999,
+							backgroundColor: 'rgba(0,0,0,0.6)'
+						}}
+					>
+						{sources.map((_, i) => (
+							<Pressable
+								key={i}
+								accessibilityRole="button"
+								accessibilityLabel={`Image ${i + 1} of ${sources.length}`}
+								accessibilityState={{ selected: i === index }}
+								hitSlop={6}
+								onPress={() => goTo(i)}
+								style={{
+									width: i === index ? 16 : 6,
+									height: 6,
+									borderRadius: 3,
+									backgroundColor: i === index ? colors.accent : 'rgba(255,255,255,0.35)'
+								}}
+							/>
+						))}
+					</View>
+				</View>
+			) : null}
 		</GestureHandlerRootView>
 	);
 }
