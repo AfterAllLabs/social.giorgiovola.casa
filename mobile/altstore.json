@@ -16,11 +16,11 @@
 			"category": "social",
 			"versions": [
 				{
-					"version": "1.0.17",
+					"version": "1.0.18",
 					"buildVersion": "1",
-					"date": "2026-12-07T01:46:48Z",
-					"downloadURL": "https://github.com/afteralllabs/social.giorgiovola.casa/releases/download/mobile-v1.0.17/SocialGiorgiovolaCasa.ipa",
-					"size": 15318616,
+					"date": "2026-12-15T14:38:40Z",
+					"downloadURL": "https://github.com/afteralllabs/social.giorgiovola.casa/releases/download/mobile-v1.0.18/SocialGiorgiovolaCasa.ipa",
+					"size": 14200080,
 					"minOSVersion": "16.4"
 				}
 			],
