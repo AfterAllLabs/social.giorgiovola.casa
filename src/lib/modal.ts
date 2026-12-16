@@ -58,7 +58,7 @@ export const modal: Action<HTMLElement, Params> = (node, params) => {
 		queueMicrotask(() => {
 			if (node.contains(document.activeElement)) return;
 			const items = visible();
-			(node.querySelector<HTMLElement>('input, textarea') ?? items[0] ?? node).focus();
+			(items.find((el) => el.matches('input, textarea')) ?? items[0] ?? node).focus();
 		});
 
 		return () => {

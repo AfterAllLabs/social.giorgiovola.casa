@@ -785,7 +785,12 @@
 						<X size={26} class="text-danger" />
 					</button>
 				</div>
-				<PostComposer quoteOf={asQuoted} placeholder="Add a comment" oncreated={onQuoted} />
+				<PostComposer
+					autofocus
+					quoteOf={asQuoted}
+					placeholder="Add a comment"
+					oncreated={onQuoted}
+				/>
 			</div>
 		</div>
 	</dialog>
